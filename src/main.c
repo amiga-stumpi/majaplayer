@@ -16,16 +16,16 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaPlayer v0.23-dev"
-#define MAJA_INFO_VERSION "v0.23-dev"
-#define MAJA_VERSION "MajaPlayer v0.23-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "AkaiPlay v0.24-dev"
+#define MAJA_INFO_VERSION "v0.24-dev"
+#define MAJA_VERSION "AkaiPlay v0.24-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
-#define MAJA_TEMP_FILE "RAM:MajaRadio.mod"
+#define MAJA_TEMP_FILE "RAM:AkaiPlay.mod"
 #define MAJA_ARCHIVE_DIR "mods"
 #define MAJA_ARCHIVE_PREFIX "mods/"
-#define MAJA_CONFIG_FILE "MajaPlayer.conf"
+#define MAJA_CONFIG_FILE "AkaiPlay.conf"
 #define MAJA_CONFIG_BUF_SIZE 512
 
 #define GUI_MIN_W 336
@@ -52,8 +52,8 @@
 #define PTH_SIZEOF 1084
 #define PATTERN_SIZE 1024
 
-#ifndef MAJAPLAYER_DEBUG
-#define MAJAPLAYER_DEBUG 0
+#ifndef AKAIPLAY_DEBUG
+#define AKAIPLAY_DEBUG 0
 #endif
 
 struct IntuitionBase *IntuitionBase;
@@ -373,13 +373,13 @@ static void str_copy(char *dst, int dst_size, const char *src)
 
 static void debug_write(const char *text)
 {
-#if MAJAPLAYER_DEBUG
+#if AKAIPLAY_DEBUG
     BPTR fh;
     if (!text)
         return;
-    fh = Open((STRPTR)"RAM:MajaRadio_debug.log", MODE_READWRITE);
+    fh = Open((STRPTR)"RAM:AkaiPlay_debug.log", MODE_READWRITE);
     if (!fh)
-        fh = Open((STRPTR)"RAM:MajaRadio_debug.log", MODE_NEWFILE);
+        fh = Open((STRPTR)"RAM:AkaiPlay_debug.log", MODE_NEWFILE);
     if (!fh)
         return;
     Seek(fh, 0, OFFSET_END);
@@ -393,11 +393,11 @@ static void debug_write(const char *text)
 
 static void debug_reset(void)
 {
-#if MAJAPLAYER_DEBUG
+#if AKAIPLAY_DEBUG
     BPTR fh;
-    fh = Open((STRPTR)"RAM:MajaRadio_debug.log", MODE_NEWFILE);
+    fh = Open((STRPTR)"RAM:AkaiPlay_debug.log", MODE_NEWFILE);
     if (fh) {
-        Write(fh, (APTR)"MajaRadio debug start\n", 23);
+        Write(fh, (APTR)"AkaiPlay debug start\n", sizeof("AkaiPlay debug start\n") - 1);
         Close(fh);
     }
 #endif
@@ -405,7 +405,7 @@ static void debug_reset(void)
 
 static void debug_i(const char *prefix, int value)
 {
-#if MAJAPLAYER_DEBUG
+#if AKAIPLAY_DEBUG
     char num[16];
     char line[96];
     int pos = 0;
@@ -609,6 +609,9 @@ static void load_config(void)
 
     config_defaults();
     fh = Open((STRPTR)MAJA_CONFIG_FILE, MODE_OLDFILE);
+    /* Import the old preferences only until AkaiPlay has saved its own. */
+    if (!fh)
+        fh = Open((STRPTR)"MajaPlayer.conf", MODE_OLDFILE);
     if (!fh)
         return;
     len = Read(fh, g_config_buf, sizeof(g_config_buf));
@@ -635,7 +638,7 @@ static void save_config(void)
     fh = Open((STRPTR)MAJA_CONFIG_FILE, MODE_NEWFILE);
     if (!fh)
         return;
-    Write(fh, (APTR)"# MajaRadio configuration\n", 26);
+    Write(fh, (APTR)"# AkaiPlay configuration\n", sizeof("# AkaiPlay configuration\n") - 1);
     config_write_line(fh, "main_x", (ULONG)g_config.main_x);
     config_write_line(fh, "main_y", (ULONG)g_config.main_y);
     if (g_config.wb_width)
@@ -1761,7 +1764,7 @@ static void build_save_name(struct AppState *app)
     const char *src = app->title;
 
     if (!src || !src[0])
-        src = "MajaRadio_saved";
+        src = "AkaiPlay_saved";
     for (i = 0; src[i] && pos < SAVE_BASENAME_MAX; ++i) {
         char c = src[i];
         if (c == ' ' || c == '/' || c == ':' || c == '\\')
@@ -1775,7 +1778,7 @@ static void build_save_name(struct AppState *app)
     while (pos > 0 && g_save_name[pos - 1] == '_')
         --pos;
     if (pos == 0) {
-        str_copy(g_save_name, SAVE_NAME_SIZE, "MajaRadio_saved.mod");
+        str_copy(g_save_name, SAVE_NAME_SIZE, "AkaiPlay_saved.mod");
         return;
     }
     g_save_name[pos++] = '.';
@@ -2166,7 +2169,7 @@ static void draw_info_window(struct Window *win)
 
     gui_clear_rect(win, 2, 10, dialog_width(win) - 3, dialog_height(win) - 3);
     Move(rp, 12, 24);
-    Text(rp, (STRPTR) "MajaPlayer for Kick1.3", str_len("MajaPlayer for Kick1.3"));
+    Text(rp, (STRPTR) "AkaiPlay for Kick1.3", str_len("AkaiPlay for Kick1.3"));
     Move(rp, 12, 38);
     Text(rp, (STRPTR)"Version: ", str_len("Version: "));
     Text(rp, (STRPTR)MAJA_INFO_VERSION, str_len(MAJA_INFO_VERSION));

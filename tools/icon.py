@@ -33,4 +33,4 @@ gadget=pack('>I4h3H5IHI',0,0,0,w,h,4,1,1,1,0,0,0,0,0,0)
 obj=pack('>HH',0xe310,1)+gadget+pack('>BB7I',3,0,0,0,0x80000000,0x80000000,0,0,8192)
 img=pack('>5HI2BI',0,0,w,h,2,1,3,0,0)
 assert len(obj)==78 and len(img)==20
-Path('build/MajaPlayer.info').write_bytes(obj+img+data)
+Path('build/AkaiPlay.info').write_bytes(obj+img+data)

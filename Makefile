@@ -5,7 +5,7 @@ CFLAGS ?= -m68000 -O2 -Wall -Wextra -mcrt=nix13 -DAMITCP13_OS13
 INCLUDES = -I/opt/amitcp13/include -I/opt/amiga-netinclude/include
 
 BUILD_DIR = build
-TARGET = $(BUILD_DIR)/MajaPlayer
+TARGET = $(BUILD_DIR)/AkaiPlay
 SOURCES = src/main.c
 ASM_OBJECTS = $(BUILD_DIR)/ptplayer_wrapper.o
 
@@ -13,7 +13,7 @@ ASM_OBJECTS = $(BUILD_DIR)/ptplayer_wrapper.o
 
 all: $(TARGET)
 
-debug: CFLAGS += -DMAJAPLAYER_DEBUG=1
+debug: CFLAGS += -DAKAIPLAY_DEBUG=1
 debug: $(TARGET)
 
 $(BUILD_DIR):

@@ -1,4 +1,4 @@
-MajaRadio MOD Server
+AkaiPlay MOD Server
 
 API:
   /api/random.txt  current random MOD metadata

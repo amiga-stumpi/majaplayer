@@ -1,4 +1,4 @@
-# MajaPlayer 0.23-dev
+# AkaiPlay 0.24-dev
 
 Development branch based on MajaRadio 0.15 (3b80531). One MC68000 executable
 for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
@@ -21,7 +21,7 @@ for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
   example a 632-pixel-wide panel uses 242 rows on a typical PAL high-resolution
   screen or 484 rows with square pixels. The minimum inner width is 316
   pixels when space permits. The maximum depends on the available screen
-  area. MajaPlayer.conf saves the panel width as wb_width and the player
+  area. AkaiPlay.conf saves the panel width as wb_width and the player
   recomputes its height on startup. Mouse hit testing uses the same sampling
   tables as drawing. Large views reuse the Chip RAM buffer in 640-pixel tiles.
 - On 2.x the player uses existing Workbench pens. On 3.x and later with at
@@ -41,9 +41,9 @@ and rises on the left take-up reel. The fuller reel turns more slowly. The share
 
 ## Starting locally
 
-Copy MajaPlayer and MajaPlayer.info into a writable directory. Put your
+Copy AkaiPlay and AkaiPlay.info into a writable directory. Put your
 four-channel ProTracker modules in its mods subdirectory. Start the icon or
-run MajaPlayer with that directory as the current directory. No TCP/IP stack
+run AkaiPlay with that directory as the current directory. No TCP/IP stack
 or bsdsocket.library is required for local playback.
 
 - Play starts the first available title or resumes a paused player.
@@ -60,8 +60,10 @@ or bsdsocket.library is required for local playback.
   ModInfo shows the sample names. Project / Info shows the credits.
 - The counter shows elapsed seconds. POS is the current order and order count.
   Tape fill approximates progress from the order list.
-- Dialog sizes, archive preferences, Autoplay and Loop use MajaPlayer.conf.
-  Existing MajaRadio.conf files are left untouched.
+- Dialog sizes, archive preferences, Autoplay and Loop use AkaiPlay.conf.
+  If AkaiPlay.conf is missing, AkaiPlay reads MajaPlayer.conf from the
+  same directory. It only writes AkaiPlay.conf. Both MajaPlayer.conf
+  and MajaRadio.conf are left untouched.
 
 ## Stereo meters
 
@@ -82,7 +84,7 @@ more than 63 ticks behind discards stale positions and waits for retriggers.
 Choose Radio and press Play. Only this mode opens bsdsocket.library. The HTTP
 service at mods.c64.social uses api/random.php with api/list.txt and
 api/random.txt fallbacks. Next fetches a new module, Previous restarts the
-current one. Download saves RAM:MajaRadio.mod in mods without replacing an
+current one. Download saves RAM:AkaiPlay.mod in mods without replacing an
 existing file. Radio Autoplay replays the old tune while fetching the next.
 Network operations are synchronous. Controls and animation may stall while
 waiting for the network. The original server tools are in www/.
@@ -97,8 +99,8 @@ The default toolchain prefix is /opt/amiga. Example with custom paths
     make AMIGA=/opt/amiga INCLUDES=-I/opt/amitcp13/include
     make test
 
-Output is build/MajaPlayer and build/MajaPlayer.info. For fetch diagnostics
-use make clean followed by make debug and inspect RAM:MajaRadio_debug.log.
+Output is build/AkaiPlay and build/AkaiPlay.info. For fetch diagnostics
+use make clean followed by make debug and inspect RAM:AkaiPlay_debug.log.
 The compile step uses nix20 declarations for runtime-gated library routines.
 The final link uses the nix13 startup and runtime.
 The build verifies the CHIP allocation of the 87600-byte graphics hunk.
