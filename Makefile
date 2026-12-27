@@ -1,10 +1,11 @@
-CC = /opt/amiga/bin/m68k-amigaos-gcc
-AS = /opt/amiga/bin/vasmm68k_mot
-CFLAGS ?= -O2 -Wall -Wextra -mcrt=nix13 -DAMITCP13_OS13
+AMIGA ?= /opt/amiga
+CC = $(AMIGA)/bin/m68k-amigaos-gcc
+AS = $(AMIGA)/bin/vasmm68k_mot
+CFLAGS ?= -m68000 -O2 -Wall -Wextra -mcrt=nix13 -DAMITCP13_OS13
 INCLUDES = -I/opt/amitcp13/include -I/opt/amiga-netinclude/include
 
 BUILD_DIR = build
-TARGET = $(BUILD_DIR)/MajaRadio
+TARGET = $(BUILD_DIR)/MajaPlayer
 SOURCES = src/main.c
 ASM_OBJECTS = $(BUILD_DIR)/ptplayer_wrapper.o
 
@@ -18,11 +19,18 @@ debug: $(TARGET)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(TARGET): $(SOURCES) $(ASM_OBJECTS) | $(BUILD_DIR)
+$(TARGET): $(SOURCES) tools/icon.py tools/check_chip.py src/deck.h src/controls.h $(ASM_OBJECTS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SOURCES) $(ASM_OBJECTS)
+	python3 tools/check_chip.py $@
+	python3 tools/icon.py
 
-$(BUILD_DIR)/ptplayer_wrapper.o: src/ptplayer_wrapper.asm thirdparty/minimod/ptplayer.asm thirdparty/minimod/ptplayer-oscompat.asm | $(BUILD_DIR)
+$(BUILD_DIR)/ptplayer_wrapper.o: src/ptplayer_wrapper.asm src/panel.raw src/reels.raw src/detail.raw thirdparty/minimod/ptplayer.asm thirdparty/minimod/ptplayer-oscompat.asm | $(BUILD_DIR)
 	$(AS) -Fhunk -kick1hunks -quiet -Ithirdparty/minimod -o $@ $<
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+.PHONY: test
+test: | $(BUILD_DIR)
+	cc -std=c99 -O1 -fsanitize=undefined,bounds -fno-sanitize-recover=all tests/deck.c -o build/check
+	build/check

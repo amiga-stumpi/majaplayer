@@ -16,16 +16,16 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaRadio v0.15"
-#define MAJA_INFO_VERSION "v0.15"
-#define MAJA_VERSION "MajaRadio v0.15 by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaPlayer v0.16-dev"
+#define MAJA_INFO_VERSION "v0.16-dev"
+#define MAJA_VERSION "MajaPlayer v0.16-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
 #define MAJA_TEMP_FILE "RAM:MajaRadio.mod"
 #define MAJA_ARCHIVE_DIR "mods"
 #define MAJA_ARCHIVE_PREFIX "mods/"
-#define MAJA_CONFIG_FILE "MajaRadio.conf"
+#define MAJA_CONFIG_FILE "MajaPlayer.conf"
 #define MAJA_CONFIG_BUF_SIZE 512
 
 #define GUI_MIN_W 336
@@ -108,14 +108,6 @@ static void gui_clear_rect(struct Window *win, WORD x1, WORD y1, WORD x2, WORD y
 
 struct AppState {
     struct Window *win;
-    struct ButtonRect play;
-    struct ButtonRect stop;
-    struct ButtonRect skip;
-    struct ButtonRect save;
-    struct ButtonRect archive;
-    struct ButtonRect modinfo;
-    struct ButtonRect autoplay_box;
-    struct ButtonRect loop_box;
     char title[TITLE_SIZE];
     char url[URL_SIZE];
     char status[STATUS_SIZE];
@@ -162,7 +154,7 @@ struct TimerState {
 extern LONG maja_pt_install(void);
 extern void maja_pt_start(APTR module, APTR samples);
 extern void maja_pt_stop(void);
-extern UBYTE mt_SongEnd;
+extern volatile UBYTE mt_SongEnd;
 static LONG g_one;
 static int g_so_error;
 static int g_so_error_len;
@@ -466,25 +458,9 @@ static void set_status(struct AppState *app, const char *status)
     str_copy(app->status, STATUS_SIZE, status);
 }
 
-static void draw_status(struct AppState *app)
-{
-    struct RastPort *rp;
-    WORD w;
-    WORD h;
-
-    if (!app || !app->win)
-        return;
-    rp = app->win->RPort;
-    w = app->win->Width;
-    h = app->win->Height;
-    if (w < GUI_MIN_W)
-        w = GUI_MIN_W;
-    if (h < GUI_MIN_H)
-        h = GUI_MIN_H;
-    gui_clear_rect(app->win, 4, h - 18, w - 5, h - 3);
-    Move(rp, 8, h - 8);
-    Text(rp, (STRPTR)app->status, str_len(app->status));
-}
+#include "deck.h"
+static void do_archive(struct AppState *app);
+static void local_step(struct AppState *app, int direction);
 
 static ULONG parse_ulong_value(const char *s)
 {
@@ -981,6 +957,7 @@ static int http_get_small(const char *url, char *out, int out_size)
 
 static void set_download_status(struct AppState *app, ULONG done, ULONG total)
 {
+    static ULONG last_download_spin;
     char line[STATUS_SIZE];
 
     str_copy(line, sizeof(line), "Downloading... ");
@@ -993,6 +970,10 @@ static void set_download_status(struct AppState *app, ULONG done, ULONG total)
     str_copy(line + str_len(line), sizeof(line) - str_len(line), "kB");
     set_status(app, line);
     draw_status(app);
+    if (g_player_active && !paused && seconds_now() != last_download_spin) {
+        last_download_spin = seconds_now();
+        animate(app, 1);
+    }
 }
 
 static int http_download_file(struct AppState *app, const char *url, const char *filename, ULONG total_size)
@@ -1320,6 +1301,7 @@ static void stop_player(void)
         maja_pt_stop();
         g_player_active = 0;
     }
+    paused = 0;
     free_loaded_mod();
 }
 
@@ -1363,6 +1345,12 @@ static int load_mod_for_player(const char *filename)
         return 0;
     }
 
+    if (!g_mod_header[950] || g_mod_header[950] > 128 ||
+        (memcmp(g_mod_header + 1080, "M.K.", 4) && memcmp(g_mod_header + 1080, "M!K!", 4) &&
+         memcmp(g_mod_header + 1080, "4CHN", 4) && memcmp(g_mod_header + 1080, "FLT4", 4))) {
+        Close(fh);
+        return 0;
+    }
     for (i = 0; i < 128; ++i) {
         if (g_mod_header[PTH_ORDERLIST + i] > max_pattern)
             max_pattern = g_mod_header[PTH_ORDERLIST + i];
@@ -1373,6 +1361,23 @@ static int load_mod_for_player(const char *filename)
         return 0;
     }
     sample_size = (ULONG)size - header_pattern_size;
+    {
+        ULONG required = 0;
+        for (i = 0; i < 31; i++) {
+            const UBYTE *h = g_mod_header + 20 + 30 * i;
+            ULONG words = h[22] * 256UL + h[23], offset = h[26] * 256UL + h[27],
+                  loop = h[28] * 256UL + h[29];
+            if (h[25] > 64 || (loop > 1 && offset + loop > words)) {
+                Close(fh);
+                return 0;
+            }
+            required += words * 2;
+        }
+        if (required > sample_size) {
+            Close(fh);
+            return 0;
+        }
+    }
 
     if (AvailMem(MEMF_PUBLIC) <= header_pattern_size + MEMORY_RESERVE_BYTES) {
         Close(fh);
@@ -1426,6 +1431,7 @@ static int launch_player(void)
         return 0;
     maja_pt_start(g_mod_mem, g_sample_mem);
     g_player_active = 1;
+    deck_start();
     return 1;
 }
 
@@ -1434,73 +1440,14 @@ static int restart_player_from_beginning(void)
     if (!g_mod_mem)
         return 0;
     maja_pt_stop();
+    g_player_active = 0;
     if (!maja_pt_install())
         return 0;
     mt_SongEnd = 0;
     maja_pt_start(g_mod_mem, g_sample_mem);
     g_player_active = 1;
+    deck_start();
     return 1;
-}
-
-static void layout(struct AppState *app)
-{
-    WORD w = app->win->Width;
-    WORD y = 32;
-    WORD small_w = 58;
-    WORD save_w = 88;
-    WORD gap = 6;
-    WORD x;
-
-    if (w < GUI_MIN_W)
-        w = GUI_MIN_W;
-    x = 8;
-    app->play.x = x;
-    app->play.y = y;
-    app->play.w = small_w;
-    app->play.h = 16;
-    app->play.label = "Play";
-    x += small_w + gap;
-    app->stop.x = x;
-    app->stop.y = y;
-    app->stop.w = small_w;
-    app->stop.h = 16;
-    app->stop.label = "Stop";
-    x += small_w + gap;
-    app->skip.x = x;
-    app->skip.y = y;
-    app->skip.w = small_w;
-    app->skip.h = 16;
-    app->skip.label = "Skip";
-    x += small_w + gap;
-    app->save.w = save_w;
-    app->save.x = x;
-    app->save.y = y;
-    app->save.h = 16;
-    app->save.label = "Download";
-
-    app->archive.x = app->save.x;
-    app->archive.y = y + 20;
-    app->archive.w = save_w;
-    app->archive.h = 16;
-    app->archive.label = "Archive";
-
-    app->modinfo.x = app->save.x;
-    app->modinfo.y = y + 40;
-    app->modinfo.w = save_w;
-    app->modinfo.h = 16;
-    app->modinfo.label = "ModInfo";
-
-    app->autoplay_box.x = 8;
-    app->autoplay_box.y = y + 20;
-    app->autoplay_box.w = 10;
-    app->autoplay_box.h = 10;
-    app->autoplay_box.label = "Autoplay";
-
-    app->loop_box.x = 104;
-    app->loop_box.y = y + 20;
-    app->loop_box.w = 10;
-    app->loop_box.h = 10;
-    app->loop_box.label = "Loop";
 }
 
 static void draw_button(struct Window *win, const struct ButtonRect *b)
@@ -1565,32 +1512,6 @@ static void draw_checkbox(struct Window *win, const struct ButtonRect *b, int ch
     Text(rp, (STRPTR)b->label, str_len(b->label));
 }
 
-static void redraw(struct AppState *app)
-{
-    struct RastPort *rp = app->win->RPort;
-    WORD w = app->win->Width;
-    WORD h = app->win->Height;
-
-    if (w < GUI_MIN_W)
-        w = GUI_MIN_W;
-    if (h < GUI_MIN_H)
-        h = GUI_MIN_H;
-    gui_clear_rect(app->win, 2, 10, w - 3, h - 3);
-    Move(rp, 8, 20);
-    Text(rp, (STRPTR)"Title:", 6);
-    Move(rp, 58, 20);
-    Text(rp, (STRPTR)app->title, str_len(app->title));
-    draw_button(app->win, &app->play);
-    draw_button(app->win, &app->stop);
-    draw_button(app->win, &app->skip);
-    draw_button(app->win, &app->save);
-    draw_button(app->win, &app->archive);
-    draw_button(app->win, &app->modinfo);
-    draw_checkbox(app->win, &app->autoplay_box, app->autoplay);
-    draw_checkbox(app->win, &app->loop_box, app->loop);
-    draw_status(app);
-}
-
 static int hit(const struct ButtonRect *b, WORD x, WORD y)
 {
     return x >= b->x && x <= b->x + b->w && y >= b->y && y <= b->y + b->h;
@@ -1605,6 +1526,16 @@ static int hit_checkbox(const struct ButtonRect *b, WORD x, WORD y)
 
 static void do_play(struct AppState *app)
 {
+    if (!radio_mode)
+        return;
+    if (!SocketBase)
+        SocketBase = OpenLibrary((STRPTR) "bsdsocket.library", 0);
+    if (!SocketBase) {
+        set_status(app, "Radio unavailable - check TCP/IP");
+        redraw(app);
+        return;
+    }
+    stop_player();
     archive_queue_clear();
     app->have_mod = 0;
     g_last_error[0] = 0;
@@ -1622,12 +1553,12 @@ static void do_play(struct AppState *app)
     }
     set_status(app, "Downloading MOD...");
     redraw(app);
+    app->have_mod = 0;
     if (!http_download_file(app, app->url, MAJA_TEMP_FILE, app->mod_size)) {
         set_status(app, "Download failed");
         redraw(app);
         return;
     }
-    app->have_mod = 1;
     set_status(app, "Loading MOD...");
     redraw(app);
     if (!load_mod_for_player(MAJA_TEMP_FILE)) {
@@ -1636,12 +1567,14 @@ static void do_play(struct AppState *app)
         return;
     }
     if (!launch_player()) {
+        free_loaded_mod();
         set_status(app, "Player init failed");
         redraw(app);
         return;
     }
+    app->have_mod = 1;
     mt_SongEnd = 0;
-    set_status(app, "Playing");
+    set_status(app, app->title);
     redraw(app);
 }
 
@@ -1651,16 +1584,6 @@ static void do_stop(struct AppState *app)
     stop_player();
     set_status(app, "Stopped");
     redraw(app);
-}
-
-static void do_skip(struct AppState *app)
-{
-    stop_player();
-    if (archive_queue_play_next(app))
-        return;
-    set_status(app, "Skipping...");
-    redraw(app);
-    do_play(app);
 }
 
 static int timer_init(struct TimerState *timer)
@@ -1698,7 +1621,7 @@ static void timer_queue(struct TimerState *timer)
         return;
     timer->req->tr_node.io_Command = TR_ADDREQUEST;
     timer->req->tr_time.tv_secs = 0;
-    timer->req->tr_time.tv_micro = 500000;
+    timer->req->tr_time.tv_micro = 100000;
     SendIO((struct IORequest *)timer->req);
     timer->pending = 1;
 }
@@ -1759,6 +1682,7 @@ static void do_autoplay_next(struct AppState *app)
         draw_status(app);
         return;
     }
+    app->have_mod = 0;
     if (!http_download_file(app, app->url, MAJA_TEMP_FILE, app->mod_size)) {
         str_copy(app->title, TITLE_SIZE, old_title);
         app->mod_size = old_mod_size;
@@ -1766,7 +1690,6 @@ static void do_autoplay_next(struct AppState *app)
         draw_status(app);
         return;
     }
-    app->have_mod = 1;
     set_status(app, "Loading MOD...");
     draw_status(app);
     if (!load_mod_for_player(MAJA_TEMP_FILE)) {
@@ -1775,29 +1698,31 @@ static void do_autoplay_next(struct AppState *app)
         return;
     }
     if (!launch_player()) {
+        free_loaded_mod();
         set_status(app, "Player init failed");
         redraw(app);
         return;
     }
+    app->have_mod = 1;
     mt_SongEnd = 0;
-    set_status(app, "Playing");
+    set_status(app, app->title);
     redraw(app);
 }
 
 static void check_playback_end(struct AppState *app)
 {
-    if (!g_player_active || mt_SongEnd == 0)
+    if (!g_player_active || paused || mt_SongEnd == 0)
         return;
     if (app->loop) {
+        started = seconds_now();
         mt_SongEnd = 0;
         return;
     }
-    if (archive_queue_pending()) {
-        stop_player();
-        if (archive_queue_play_next(app))
-            return;
+    if (!radio_mode && (archive_queue_pending() || app->autoplay)) {
+        local_step(app, 1);
+        return;
     }
-    if (app->autoplay) {
+    if (radio_mode && app->autoplay) {
         do_autoplay_next(app);
         return;
     }
@@ -1912,7 +1837,9 @@ static void do_save(struct AppState *app)
         return;
     }
     build_archive_path(path, sizeof(path), g_save_name);
-    if (copy_file(MAJA_TEMP_FILE, path))
+    if (file_size(path) >= 0)
+        set_status(app, "Already in archive");
+    else if (copy_file(MAJA_TEMP_FILE, path))
         set_status(app, "Saved current MOD");
     else
         set_status(app, "Save failed");
@@ -1932,6 +1859,9 @@ static int is_mod_filename(const char *name)
 
     if (len < 5)
         return 0;
+    if (ascii_lower(name[0]) == 'm' && ascii_lower(name[1]) == 'o' && ascii_lower(name[2]) == 'd' &&
+        name[3] == '.')
+        return 1;
     return name[len - 4] == '.' &&
            ascii_lower(name[len - 3]) == 'm' &&
            ascii_lower(name[len - 2]) == 'o' &&
@@ -1944,7 +1874,7 @@ static void title_from_filename(char *dst, int dst_size, const char *filename)
     int len = str_len(filename);
     int end = len;
 
-    if (len > 4 && is_mod_filename(filename))
+    if (len > 4 && filename[len - 4] == '.' && is_mod_filename(filename))
         end = len - 4;
     while (filename && i < end && i < dst_size - 1) {
         dst[i] = filename[i];
@@ -2206,6 +2136,8 @@ static int play_archive_file(struct AppState *app, const char *filename)
 {
     char path[SAVE_NAME_SIZE + 16];
 
+    radio_mode = 0;
+    app->have_mod = 0;
     set_status(app, "Loading archive...");
     redraw(app);
     build_archive_path(path, sizeof(path), filename);
@@ -2215,6 +2147,7 @@ static int play_archive_file(struct AppState *app, const char *filename)
         return 0;
     }
     if (!launch_player()) {
+        free_loaded_mod();
         set_status(app, "Player init failed");
         redraw(app);
         return 0;
@@ -2222,7 +2155,8 @@ static int play_archive_file(struct AppState *app, const char *filename)
     mt_SongEnd = 0;
     app->have_mod = 0;
     title_from_filename(app->title, TITLE_SIZE, filename);
-    set_status(app, "Playing archive");
+    str_copy(current_file, sizeof(current_file), filename);
+    set_status(app, app->title);
     redraw(app);
     return 1;
 }
@@ -2234,7 +2168,7 @@ static void draw_info_window(struct Window *win)
 
     gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
     Move(rp, 12, 24);
-    Text(rp, (STRPTR)"MajaRadio for Kick1.3", str_len("MajaRadio for Kick1.3"));
+    Text(rp, (STRPTR) "MajaPlayer for Kick1.3", str_len("MajaPlayer for Kick1.3"));
     Move(rp, 12, 38);
     Text(rp, (STRPTR)"Version: ", str_len("Version: "));
     Text(rp, (STRPTR)MAJA_INFO_VERSION, str_len(MAJA_INFO_VERSION));
@@ -2256,6 +2190,20 @@ static void draw_info_window(struct Window *win)
     draw_button(win, &ok);
 }
 
+static struct Window *open_dialog(struct NewWindow *nw)
+{
+    if (nw->Width > 640)
+        nw->Width = 640;
+    if (nw->Height > 256)
+        nw->Height = 256;
+    if (nw->LeftEdge + nw->Width > 640)
+        nw->LeftEdge = 0;
+    if (nw->TopEdge + nw->Height > 256)
+        nw->TopEdge = 0;
+    nw->IDCMPFlags |= IDCMP_INTUITICKS;
+    return OpenWindow(nw);
+}
+
 static void do_info(struct AppState *app)
 {
     struct NewWindow nw;
@@ -2275,9 +2223,9 @@ static void do_info(struct AppState *app)
     nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
                WFLG_SMART_REFRESH | WFLG_ACTIVATE;
     nw.Title = (UBYTE *)"Info";
-    nw.Type = WBENCHSCREEN;
-
-    win = OpenWindow(&nw);
+    nw.Type = CUSTOMSCREEN;
+    nw.Screen = deck_screen;
+    win = open_dialog(&nw);
     if (!win) {
         set_status(app, "Info window failed");
         redraw(app);
@@ -2300,7 +2248,10 @@ static void do_info(struct AppState *app)
             WORD my = msg->MouseY;
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
-            if (cls == IDCMP_CLOSEWINDOW) {
+            if (cls == IDCMP_INTUITICKS) {
+                if (g_player_active && !paused)
+                    animate(deck_app, 1);
+            } else if (cls == IDCMP_CLOSEWINDOW) {
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(win);
@@ -2424,9 +2375,9 @@ static void do_modinfo(struct AppState *app)
     nw.MinHeight = 90;
     nw.MaxWidth = 1000;
     nw.MaxHeight = 1000;
-    nw.Type = WBENCHSCREEN;
-
-    win = OpenWindow(&nw);
+    nw.Type = CUSTOMSCREEN;
+    nw.Screen = deck_screen;
+    win = open_dialog(&nw);
     if (!win) {
         set_status(app, "ModInfo window failed");
         redraw(app);
@@ -2455,7 +2406,10 @@ static void do_modinfo(struct AppState *app)
             WORD my = msg->MouseY;
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
-            if (cls == IDCMP_CLOSEWINDOW) {
+            if (cls == IDCMP_INTUITICKS) {
+                if (g_player_active && !paused)
+                    animate(deck_app, 1);
+            } else if (cls == IDCMP_CLOSEWINDOW) {
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(win);
@@ -2540,9 +2494,9 @@ static int confirm_archive_delete(const char *filename)
     nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
                WFLG_SMART_REFRESH | WFLG_ACTIVATE;
     nw.Title = (UBYTE *)"Confirm Delete";
-    nw.Type = WBENCHSCREEN;
-
-    win = OpenWindow(&nw);
+    nw.Type = CUSTOMSCREEN;
+    nw.Screen = deck_screen;
+    win = open_dialog(&nw);
     if (!win)
         return 0;
     draw_delete_confirm_window(win, filename, &yes, &cancel);
@@ -2557,7 +2511,10 @@ static int confirm_archive_delete(const char *filename)
             WORD my = msg->MouseY;
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
-            if (cls == IDCMP_CLOSEWINDOW) {
+            if (cls == IDCMP_INTUITICKS) {
+                if (g_player_active && !paused)
+                    animate(deck_app, 1);
+            } else if (cls == IDCMP_CLOSEWINDOW) {
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(win);
@@ -2620,9 +2577,9 @@ static void do_archive(struct AppState *app)
     nw.MinHeight = ARCHIVE_MIN_H;
     nw.MaxWidth = 1000;
     nw.MaxHeight = 1000;
-    nw.Type = WBENCHSCREEN;
-
-    win = OpenWindow(&nw);
+    nw.Type = CUSTOMSCREEN;
+    nw.Screen = deck_screen;
+    win = open_dialog(&nw);
     if (!win) {
         set_status(app, "Archive window failed");
         redraw(app);
@@ -2642,7 +2599,10 @@ static void do_archive(struct AppState *app)
             WORD my = msg->MouseY;
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
-            if (cls == IDCMP_CLOSEWINDOW) {
+            if (cls == IDCMP_INTUITICKS) {
+                if (g_player_active && !paused)
+                    animate(deck_app, 1);
+            } else if (cls == IDCMP_CLOSEWINDOW) {
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(win);
@@ -2741,8 +2701,7 @@ static int init_libraries(void)
 {
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((STRPTR)"intuition.library", 0);
     GfxBase = (struct GfxBase *)OpenLibrary((STRPTR)"graphics.library", 0);
-    SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 0);
-    if (!IntuitionBase || !GfxBase || !SocketBase)
+    if (!IntuitionBase || !GfxBase)
         return 0;
     return 1;
 }
@@ -2757,38 +2716,48 @@ static void close_libraries(void)
         CloseLibrary((struct Library *)IntuitionBase);
 }
 
+#include "controls.h"
+
 static int open_app_window(struct AppState *app)
 {
+    struct NewScreen ns;
     struct NewWindow nw;
-
+    static struct TextAttr font = {(STRPTR) "topaz.font", 8, FS_NORMAL, FPF_ROMFONT};
+    static UWORD colors[] = {0xbbb, 0x111, 0xfff, 0xfb3};
+    memset(&ns, 0, sizeof(ns));
+    ns.Width = 640;
+    ns.Height = 256;
+    ns.Depth = 2;
+    ns.DetailPen = 0;
+    ns.BlockPen = 1;
+    ns.ViewModes = HIRES;
+    ns.Type = CUSTOMSCREEN;
+    ns.Font = &font;
+    ns.DefaultTitle = (UBYTE *)MAJA_WINDOW_TITLE;
+    deck_screen = OpenScreen(&ns);
+    if (!deck_screen)
+        return 0;
+    LoadRGB4(&deck_screen->ViewPort, colors, 4);
+    deck_init();
     memset(&nw, 0, sizeof(nw));
-    nw.LeftEdge = g_config.main_x;
-    nw.TopEdge = g_config.main_y;
-    nw.Width = g_config.main_w;
-    nw.Height = g_config.main_h;
+    nw.Width = 640;
+    nw.Height = 256;
     nw.DetailPen = 0;
     nw.BlockPen = 1;
-    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_NEWSIZE | IDCMP_MENUPICK;
-    nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
-               WFLG_SIZEGADGET | WFLG_SMART_REFRESH | WFLG_ACTIVATE;
-    nw.FirstGadget = 0;
-    nw.CheckMark = 0;
+    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_MENUPICK;
+    nw.Flags = WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SMART_REFRESH | WFLG_ACTIVATE;
     nw.Title = (UBYTE *)MAJA_WINDOW_TITLE;
-    nw.Screen = 0;
-    nw.BitMap = 0;
-    nw.MinWidth = GUI_MIN_W;
-    nw.MinHeight = GUI_MIN_H;
-    nw.MaxWidth = 1000;
-    nw.MaxHeight = 1000;
-    nw.Type = WBENCHSCREEN;
-
+    nw.Screen = deck_screen;
+    nw.Type = CUSTOMSCREEN;
     app->win = OpenWindow(&nw);
+    if (!app->win)
+        CloseScreen(deck_screen);
     return app->win != 0;
 }
 
 int main(void)
 {
-    struct AppState app;
+    static struct AppState app;
     struct TimerState timer;
     ULONG window_sigmask;
     ULONG timer_sigmask;
@@ -2808,16 +2777,19 @@ int main(void)
     app.autoplay = g_config.autoplay;
     app.loop = g_config.loop;
     str_copy(app.title, TITLE_SIZE, "No module loaded");
-    build_memory_status(app.status, STATUS_SIZE);
     if (!open_app_window(&app)) {
         close_libraries();
         return 20;
     }
-    layout(&app);
+    build_memory_status(app.status, STATUS_SIZE);
+    deck_app = &app;
+    restore(app.win->RPort, 4, 11, 632, 242);
     redraw(&app);
     SetMenuStrip(app.win, &g_project_menu);
     window_sigmask = 1UL << app.win->UserPort->mp_SigBit;
     timer_ok = timer_init(&timer);
+    if (!timer_ok)
+        ModifyIDCMP(app.win, app.win->IDCMPFlags | IDCMP_INTUITICKS);
     timer_sigmask = timer_ok ? timer.sigmask : 0;
     sigmask = window_sigmask | timer_sigmask;
     if (timer_ok)
@@ -2830,6 +2802,8 @@ int main(void)
             while (GetMsg(timer.port) != 0) {
                 timer.pending = 0;
                 check_playback_end(&app);
+                if (g_player_active && !paused)
+                    animate(&app, 1);
             }
             timer_queue(&timer);
         }
@@ -2841,43 +2815,26 @@ int main(void)
             WORD my = msg->MouseY;
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
-            if (cls == IDCMP_CLOSEWINDOW) {
+            if (cls == IDCMP_INTUITICKS) {
+                if (!timer_ok)
+                    check_playback_end(&app);
+                if (g_player_active && !paused)
+                    animate(deck_app, 1);
+            } else if (cls == IDCMP_CLOSEWINDOW) {
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(app.win);
-                layout(&app);
+                restore(app.win->RPort, 4, 11, 632, 242);
                 redraw(&app);
                 EndRefresh(app.win, TRUE);
             } else if (cls == IDCMP_NEWSIZE) {
-                layout(&app);
+                restore(app.win->RPort, 4, 11, 632, 242);
                 redraw(&app);
             } else if (cls == IDCMP_MENUPICK) {
                 if (code != MENUNULL && MENUNUM(code) == 0 && ITEMNUM(code) == 0)
                     do_info(&app);
             } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
-                if (hit(&app.play, mx, my)) {
-                    flash_button(app.win, &app.play);
-                    do_play(&app);
-                } else if (hit(&app.stop, mx, my)) {
-                    flash_button(app.win, &app.stop);
-                    do_stop(&app);
-                } else if (hit(&app.skip, mx, my)) {
-                    flash_button(app.win, &app.skip);
-                    do_skip(&app);
-                } else if (hit(&app.save, mx, my)) {
-                    flash_button(app.win, &app.save);
-                    do_save(&app);
-                } else if (hit(&app.archive, mx, my)) {
-                    flash_button(app.win, &app.archive);
-                    do_archive(&app);
-                } else if (hit(&app.modinfo, mx, my)) {
-                    flash_button(app.win, &app.modinfo);
-                    do_modinfo(&app);
-                }
-                else if (hit_checkbox(&app.autoplay_box, mx, my))
-                    toggle_autoplay(&app);
-                else if (hit_checkbox(&app.loop_box, mx, my))
-                    toggle_loop(&app);
+                deck_click(&app, mx, my);
             }
         }
     }
@@ -2888,7 +2845,9 @@ int main(void)
     update_main_config(&app);
     save_config();
     ClearMenuStrip(app.win);
+    WaitBlit();
     CloseWindow(app.win);
+    CloseScreen(deck_screen);
     close_libraries();
     return 0;
 }

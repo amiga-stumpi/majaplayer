@@ -1,84 +1,68 @@
-# MajaRadio
+# MajaPlayer 0.16-dev
 
-MajaRadio is a small AmigaOS 1.3 Workbench MOD player front-end for the
-mods.c64.social MOD archive service.
+Development branch based on MajaRadio 0.15 (3b80531). PAL Amiga, MC68000,
+Kickstart/Workbench 1.3 target. The GX-635DB inspired interface uses a fixed
+640 x 256 four-colour custom screen. Hardware verification is pending.
 
-Version:
+## Starting locally
 
-    MajaRadio v0.15 by Marcel Jaehne (c)2026
+Copy MajaPlayer and MajaPlayer.info into a writable directory. Put your
+four-channel ProTracker modules in its mods subdirectory. Start the icon or
+run MajaPlayer with that directory as the current directory. No TCP/IP stack
+or bsdsocket.library is required for local playback.
 
-## Scope
+- Play starts the first available title or resumes a paused player.
+  Previous and Next step through the active queue or alphabetical archive.
+  Stop clears a queue. Play after Stop tries the last local file again.
+- Archive lists up to 64 entries named title.mod or MOD.title. Select a file
+  and press Play. All and Random can be combined for a shuffled queue.
+  Deleting a file requires confirmation.
+- Autoplay advances locally, wrapping at the end. Loop repeats the current
+  module. Without either option a queue plays through once.
+- Click the volume dial around its circumference to select one of 17 levels.
+  ModInfo shows the sample names. Project / Info shows the credits.
+- The counter shows elapsed seconds. POS is the current order and order count.
+  Tape fill approximates progress from the order list. Meter deflection uses
+  the two pairs of tracker channel volumes scaled by master volume, not PCM peaks.
+- Dialog sizes, archive preferences, Autoplay and Loop use MajaPlayer.conf.
+  Existing MajaRadio.conf files are left untouched.
 
-- Kickstart/Workbench 1.3 compatible Intuition window
-- 68000 compatible
-- Network and file transfer buffers are static to avoid small Workbench stack crashes
-- Uses `bsdsocket.library` for HTTP downloads
-- Fetches server-side random metadata from `http://mods.c64.social/api/random.php` when available
-- Falls back to local random selection from `api/list.txt` and then static `api/random.txt`
-- Downloads the current MOD to:
-  - `RAM:MajaRadio.mod`
-- Download button saves the current MOD using the current MOD title as filename
+## Radio
 
-## GUI
+Choose Radio and press Play. Only this mode opens bsdsocket.library. The HTTP
+service at mods.c64.social uses api/random.php with api/list.txt and
+api/random.txt fallbacks. Next fetches a new module, Previous restarts the
+current one. Download saves RAM:MajaRadio.mod in mods without replacing an
+existing file. Radio Autoplay replays the old tune while fetching the next.
+Network operations are synchronous. Controls and animation may stall while
+waiting for the network. The original server tools are in www/.
 
-The window is dynamically resizable and the controls are recalculated on size changes.
+## Build and verification
 
-- Play: fetches a random MOD, downloads it, loads it into Chip RAM, and starts embedded ptplayer playback.
-- Stop: stops embedded playback, clears any archive queue, and frees the loaded module memory.
-- Skip: stops the current MOD, chooses another random entry from `list.txt`, downloads it, and starts it.
-- Download: saves the currently downloaded MOD file.
-- Archive: opens a dynamically resizable archive window with saved `.mod` files from the local `mods` directory. Select an entry and press Play to load it. The All checkbox queues every archived MOD, Random chooses a random archived title, and All plus Random queues all archived MODs in random order.
-- ModInfo: opens a small sample-name list for the currently loaded MOD. The list shows sample numbers 01..31 and their names from the MOD header.
-- Autoplay: when enabled, restarts the current MOD at song end, downloads the next random MOD while the current one keeps playing, and switches to the new MOD only after the download has completed. Enabling Autoplay disables Loop.
-- Loop: when enabled, keeps the current MOD looping. Loop takes precedence over Autoplay.
-- Project -> Info: opens the MajaRadio information dialog.
-- Title line: shows the currently loaded MOD title.
-- During downloads the status line shows progress such as `128kB/500kB` and only the status line is redrawn while the counter changes.
+Use m68k-amigaos-gcc with libnix13, vasmm68k_mot, Python 3 and the Amitcp13
+headers (bsdsocket.h and socket_limits.h, as in amiga-stumpi/MiniFTP include/).
+The default toolchain prefix is /opt/amiga. Example with custom paths
 
-## Playback
+    make clean
+    make AMIGA=/opt/amiga INCLUDES=-I/opt/amitcp13/include
+    make test
 
-MajaRadio embeds the public-domain MiniMod/ptplayer replay code by Harry
-Sintonen and Frank Wille. Playback runs from a CIA timer interrupt, so the
-Workbench GUI remains responsive while music is playing.
+Output is build/MajaPlayer and build/MajaPlayer.info. For fetch diagnostics
+use make clean followed by make debug and inspect RAM:MajaRadio_debug.log.
+The build verifies the CHIP allocation of the 103560-byte graphics hunk.
+The two screen planes need another 40960 bytes plus OS overhead.
+The original MiniMod/ptplayer replay uses a CIA timer. Sample data needs
+additional Chip RAM. Pattern data prefers Fast RAM.
 
-The loader keeps header and pattern data in Fast/Slow RAM when available, and sample data in Chip RAM for Paula DMA. Autoplay and Loop use the embedded ptplayer song-end flag and do not depend on fixed playback timeouts. If neither mode is enabled, playback stops when the song reaches its end.
+The committed planar assets are ready for assembly. Rebuild them with
+python3 tools/art.py using Pillow, NumPy and DejaVu fonts if editing geometry.
+The tests use stand-ins for graphics, clock, file selection and playback.
+They write build/deck.ppm without system text or window decorations.
+To exercise the same tests under vamos with machine68k installed
 
-## Build
+    /opt/amiga/bin/m68k-amigaos-gcc -m68000 -mcrt=nix13 -O1 tests/deck.c -o build/check68k
+    vamos -C 68000 -m 4096 build/check68k
 
-    make clean && make
-
-Output:
-
-    build/MajaRadio
-
-## Debug build
-
-For API/download troubleshooting:
-
-    make clean && make debug
-
-The debug build writes fetch diagnostics to:
-
-    RAM:MajaRadio_debug.log
-
-## Random selection
-
-`api/random.php` performs server-side random selection from `api/list.txt` and returns the same plain text format as `random.txt`. If PHP is not enabled on the web server, MajaRadio falls back to loading `api/list.txt` and selecting a random module locally on the Amiga.
-
-## Memory use
-
-On startup MajaRadio shows available Fast/Slow RAM and Chip RAM in the status
-line. Before downloading a MOD it checks the advertised `SIZE=` and skips files
-that are too large for the currently available memory.
-
-For playback, header and pattern data are allocated with Fast/Slow RAM priority
-(`MEMF_FAST`) and fall back to public memory if needed. Sample data is allocated
-in Chip RAM because Paula must be able to DMA it.
-
-## Settings
-
-MajaRadio stores window and checkbox settings in `MajaRadio.conf` in the startup/current directory. On startup it restores the main window position and size, the Archive window position and size, the ModInfo window position and size, Autoplay/Loop, and the Archive `all`/`random` checkbox states. Archive and ModInfo window settings are saved when those windows close; main window settings are saved when MajaRadio exits.
-
-## Saved filenames
-
-The Download button creates a local `mods` directory when needed and stores `RAM:MajaRadio.mod` there under a filename derived from the current MOD title. Spaces and Amiga path separators are replaced with underscores, and the saved filename is truncated to 31 characters including the `.mod` extension. The Archive button scans only the local `mods` directory for saved `.mod` files, shows them alphabetically, supports deletion with confirmation, and can play either one title, all titles, one random title, or all titles in random order.
+On an actual PAL A500, verify startup without a stack, both local filename
+styles, queue transitions, pause/resume, sound and animation, then radio
+with a stack running. Check that closing frees the screen and CIA timer.

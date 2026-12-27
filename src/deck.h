@@ -1,0 +1,213 @@
+/* Private deck renderer, 640 x 256 PAL hires. All blitter sources are in Chip RAM. */
+extern UBYTE panel[], details[], reels[], tape_masks[], composite[];
+extern ULONG maja_order(void), maja_levels(void);
+extern void maja_volume(LONG value);
+extern volatile UBYTE mt_Enable;
+static struct Screen *deck_screen;
+static struct BitMap face, frame, tape, result, logo, light, shine, both;
+static int radio_mode, paused, volume = 52;
+static int phase[2] = {0, 0}, old_fill[2] = {-1, -1}, meter[2];
+static ULONG started, pause_time;
+static char current_file[SAVE_NAME_SIZE];
+static struct AppState *deck_app;
+
+static ULONG seconds_now(void) {
+    ULONG sec, micro;
+    CurrentTime(&sec, &micro);
+    return sec;
+}
+static void deck_start(void) {
+    paused = 0;
+    started = seconds_now();
+    maja_volume(volume);
+}
+static void deck_init(void) {
+    InitBitMap(&face, 2, 640, 256);
+    face.Planes[0] = panel;
+    face.Planes[1] = panel + 20480;
+    InitBitMap(&frame, 1, 224, 112);
+    InitBitMap(&tape, 1, 224, 112);
+    InitBitMap(&result, 1, 224, 112);
+    result.Planes[0] = composite;
+    InitBitMap(&logo, 1, 64, 32);
+    InitBitMap(&light, 1, 224, 112);
+    light.Planes[0] = details + 36 * 258;
+    InitBitMap(&shine, 1, 224, 112);
+    shine.Planes[0] = composite + 3136;
+    InitBitMap(&both, 2, 224, 112);
+    both.Planes[0] = composite;
+    both.Planes[1] = composite + 3136;
+}
+static void restore(struct RastPort *rp, int x, int y, int w, int h) {
+    BltBitMapRastPort(&face, x, y, rp, x, y, w, h, 0xc0);
+}
+static void paint(struct RastPort *rp, int pen, int x, int y, int w, int h) {
+    SetAPen(rp, pen);
+    RectFill(rp, x, y, x + w - 1, y + h - 1);
+}
+static void display_text(struct RastPort *rp, int x, int y, int pen, const char *s, int limit) {
+    int n = str_len(s);
+    SetDrMd(rp, JAM2);
+    SetAPen(rp, pen);
+    SetBPen(rp, 1);
+    Move(rp, x, y);
+    Text(rp, (STRPTR)s, n > limit ? limit : n);
+}
+static void digits(char *p, ULONG n, int count) {
+    while (count) {
+        p[--count] = '0' + n % 10;
+        n /= 10;
+    }
+}
+static void draw_time(struct RastPort *rp) {
+    char counter[] = "0000", clock[] = "00:00   POS 000/000";
+    ULONG sec = g_player_active ? ((paused ? pause_time : seconds_now()) - started) : 0;
+    ULONG pos = g_player_active ? maja_order() + 1 : 0;
+    digits(counter, sec, 4);
+    digits(clock, sec / 60, 2);
+    digits(clock + 3, sec % 60, 2);
+    digits(clock + 12, pos, 3);
+    digits(clock + 16, g_player_active ? g_mod_header[950] : 0, 3);
+    display_text(rp, 304, 129, 2, counter, 4);
+    display_text(rp, 444, 246, 3, clock, 19);
+}
+static void draw_status(struct AppState *app) {
+    struct RastPort *rp = app->win->RPort;
+    paint(rp, 1, 32, 237, 407, 13);
+    display_text(rp, 38, 246, 3, radio_mode ? "RADIO |" : "LOCAL |", 7);
+    display_text(rp, 103, 246, 3, app->status, 41);
+    draw_time(rp);
+}
+/* Dither the area outside the pack radius but inside the flange.
+   Only rebuild when the order crosses a fill boundary. */
+static void pack_mask(UBYTE *mask, int fill) {
+    int y, x, r = 52 + fill * 3;
+    WaitBlit();
+    memset(mask, 255, 3136);
+    for (y = 7; y <= 105; y++) {
+        int dy = (y - 56) * 2, inner = 0, outer = 0;
+        while (outer * outer + dy * dy < 98 * 98)
+            outer++;
+        while (inner * inner + dy * dy < r * r)
+            inner++;
+        for (x = inner; x < outer; x++) {
+            int a = 112 + x, b = 111 - x;
+            if ((x + y) & 1) {
+                mask[y * 28 + a / 8] &= ~(128 >> (a & 7));
+                mask[y * 28 + b / 8] &= ~(128 >> (b & 7));
+            }
+        }
+    }
+}
+static void spin(struct RastPort *rp, int side, int fill, int moving) {
+    int index;
+    if (moving)
+        phase[side] = (phase[side] + 8 + (15 - fill) / 2) % 360;
+    index = phase[side] / 10;
+    tape.Planes[0] = tape_masks + side * 3136;
+    if (old_fill[side] != fill) {
+        pack_mask(tape.Planes[0], fill);
+        old_fill[side] = fill;
+    }
+    frame.Planes[0] = reels + (index % 12) * 3136;
+    BltBitMap(&frame, 0, 0, &result, 0, 0, 224, 112, 0xc0, 1, 0);
+    BltBitMap(&tape, 0, 0, &result, 0, 0, 224, 112, 0x80, 1, 0);
+    /* Each logo has a two-byte position followed by a word-aligned mask. */
+    UBYTE *stamp = details + 258 * index;
+    logo.Planes[0] = stamp + 2;
+    BltBitMap(&logo, 0, 0, &result, stamp[0], stamp[1], 64, 32, 0xe0, 1, 0);
+    BltBitMap(&light, 0, 0, &shine, 0, 0, 224, 112, 0xc0, 1, 0);
+    BltBitMap(&result, 0, 0, &shine, 0, 0, 224, 112, 0x20, 1, 0);
+    BltBitMapRastPort(&both, 0, 0, rp, 68 + 280 * side, 23, 224, 112, 0xc0);
+}
+static void animate(struct AppState *app, int moving) {
+    struct RastPort *rp = app->win->RPort;
+    ULONG levels = 0;
+    int side, fill = 0;
+    if (g_player_active) {
+        int length = g_mod_header[950];
+        if (length > 1)
+            fill = maja_order() * 15 / (length - 1);
+        if (fill > 15)
+            fill = 15;
+        if (!paused)
+            levels = maja_levels();
+    }
+    for (side = 0; side < 2; side++) {
+        int x = 83 + 129 * side;
+        int target = ((side ? (levels & 65535) : (levels >> 16)) * volume) / 96;
+        int dx;
+        if (target > 86)
+            target = 86;
+        if (!moving || target > meter[side])
+            meter[side] = target;
+        else
+            meter[side] = (meter[side] * 2 + target) / 3;
+        dx = meter[side] - 43;
+        spin(rp, side, side ? fill : 15 - fill, moving);
+        restore(rp, x - 46, 188, 93, 27);
+        SetAPen(rp, 1);
+        Move(rp, x, 214);
+        Draw(rp, x + dx, 189 + dx * dx / 448);
+        Move(rp, x + 1, 214);
+        Draw(rp, x + dx + 1, 189 + dx * dx / 448);
+    }
+    draw_time(rp);
+}
+static const WORD knob[][2] = {{-17, 9},   {-21, 6},  {-24, 2}, {-24, -1}, {-22, -5}, {-19, -8},
+                               {-13, -10}, {-7, -12}, {0, -12}, {7, -12},  {13, -10}, {19, -8},
+                               {22, -5},   {24, -1},  {24, 2},  {21, 6},   {17, 9}};
+static void draw_knob(struct RastPort *rp) {
+    int n = (volume + 2) / 4, i;
+    restore(rp, 556, 185, 65, 33);
+    SetAPen(rp, 1);
+    for (i = -2; i <= 2; i++) {
+        Move(rp, 588 + i, 201);
+        Draw(rp, 588 + i + knob[n][0], 201 + knob[n][1]);
+    }
+}
+static void set_volume(struct RastPort *rp, int x, int y) {
+    int i, best = 100000;
+    for (i = 0; i < 17; i++) {
+        int dx = x - 588 - knob[i][0], dy = y - 201 - knob[i][1];
+        int dist = dx * dx + 4 * dy * dy;
+        if (dist < best) {
+            best = dist;
+            volume = i * 4;
+        }
+    }
+    if (g_player_active && !paused)
+        maja_volume(volume);
+    draw_knob(rp);
+}
+static void redraw(struct AppState *app) {
+    int i, active = g_player_active ? (paused ? 2 : 1) : 3;
+    struct RastPort *rp = app->win->RPort;
+    paint(rp, radio_mode ? 0 : 3, 23, 223, 10, 4);
+    paint(rp, radio_mode ? 3 : 0, 83, 223, 10, 4);
+    paint(rp, app->autoplay ? 3 : 0, 144, 223, 10, 4);
+    paint(rp, app->loop ? 3 : 0, 226, 223, 10, 4);
+    for (i = 0; i < 5; i++)
+        paint(rp, i == active ? 3 : 0, 308 + 48 * i, 178, 19, 2);
+    draw_knob(rp);
+    animate(app, 0);
+    draw_status(app);
+}
+static void pause_deck(struct AppState *app) {
+    if (!g_player_active)
+        return;
+    if (paused) {
+        started += seconds_now() - pause_time;
+        maja_volume(volume);
+        mt_Enable = 255;
+        paused = 0;
+        set_status(app, app->title);
+    } else {
+        mt_Enable = 0;
+        maja_volume(0);
+        pause_time = seconds_now();
+        paused = 1;
+        set_status(app, "Paused");
+    }
+    redraw(app);
+}
