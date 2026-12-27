@@ -37,7 +37,7 @@ void CurrentTime(ULONG *s, ULONG *u) {
     *u = 0;
 }
 void maja_volume(int n) { gain = n; }
-static ULONG levels_test = (108UL << 16) | 73;
+static ULONG levels_test = (58UL << 16) | 39;
 ULONG maja_levels(void) { return levels_test; }
 ULONG maja_order(void) { return order; }
 void WaitBlit(void) {}
@@ -172,10 +172,10 @@ int main(void) {
         }
     }
     int start = phase[0];
-    levels_test = 128UL << 16;
+    levels_test = 69UL << 16;
     deck_tick(&a);
     assert(meter[0] == 69 && phase[0] == start);
-    levels_test = 128;
+    levels_test = 69;
     deck_tick(&a);
     assert(meter[0] == 34 && meter[1] == 69 && phase[0] == start);
     for(int i=2;i<25;i++) deck_tick(&a);

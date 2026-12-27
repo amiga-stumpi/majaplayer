@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaPlayer v0.18-dev"
-#define MAJA_INFO_VERSION "v0.18-dev"
-#define MAJA_VERSION "MajaPlayer v0.18-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaPlayer v0.19-dev"
+#define MAJA_INFO_VERSION "v0.19-dev"
+#define MAJA_VERSION "MajaPlayer v0.19-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
@@ -458,6 +458,7 @@ static void set_status(struct AppState *app, const char *status)
     str_copy(app->status, STATUS_SIZE, status);
 }
 
+#include "vu.h"
 #include "deck.h"
 static void do_archive(struct AppState *app);
 static void local_step(struct AppState *app, int direction);
@@ -1429,6 +1430,7 @@ static int launch_player(void)
         return 0;
     if (!maja_pt_install())
         return 0;
+    vu_reset(g_sample_mem, g_sample_size);
     maja_pt_start(g_mod_mem, g_sample_mem);
     g_player_active = 1;
     deck_start();
@@ -1444,6 +1446,7 @@ static int restart_player_from_beginning(void)
     if (!maja_pt_install())
         return 0;
     mt_SongEnd = 0;
+    vu_reset(g_sample_mem, g_sample_size);
     maja_pt_start(g_mod_mem, g_sample_mem);
     g_player_active = 1;
     deck_start();

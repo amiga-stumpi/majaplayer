@@ -19,7 +19,7 @@ debug: $(TARGET)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(TARGET): $(SOURCES) tools/icon.py tools/check_chip.py src/deck.h src/controls.h $(ASM_OBJECTS) | $(BUILD_DIR)
+$(TARGET): $(SOURCES) tools/icon.py tools/check_chip.py src/deck.h src/vu.h src/controls.h $(ASM_OBJECTS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SOURCES) $(ASM_OBJECTS)
 	python3 tools/check_chip.py $@
 	python3 tools/icon.py
@@ -34,3 +34,14 @@ clean:
 test: | $(BUILD_DIR)
 	cc -std=c99 -O1 -fsanitize=undefined,bounds -fno-sanitize-recover=all tests/deck.c -o build/check
 	build/check
+	cc -std=c99 -O1 -fsanitize=undefined,bounds -fno-sanitize-recover=all tests/vu.c -o build/check-vu
+	build/check-vu
+
+.PHONY: test68k
+test68k: | $(BUILD_DIR)
+	python3 tests/replay.py
+	$(AS) -Fhunk -kick1hunks -quiet -Ithirdparty/minimod -o build/replay.o build/test_wrapper.asm
+	$(CC) -m68000 -mcrt=nix13 -O1 tests/replay.c build/replay.o -o build/check-replay
+	vamos -C 68000 -m 4096 build/check-replay
+	$(CC) -m68000 -mcrt=nix13 -O1 tests/vu.c -o build/check-vu68k
+	vamos -C 68000 -m 4096 build/check-vu68k

@@ -1,6 +1,6 @@
 /* Private deck renderer, 640 x 256 PAL hires. All blitter sources are in Chip RAM. */
 extern UBYTE panel[], details[], reels[], tape_masks[], composite[];
-extern ULONG maja_order(void), maja_levels(void);
+extern ULONG maja_order(void);
 extern void maja_volume(LONG value);
 extern volatile UBYTE mt_Enable;
 static struct Screen *deck_screen;
@@ -146,7 +146,7 @@ static void update_deck(struct AppState *app, int moving, int reels_due) {
         levels = maja_levels();
     for (side = 0; side < 2; side++) {
         int x = 83 + 129 * side;
-        int target = ((side ? (levels & 65535) : (levels >> 16)) * volume) / 96;
+        int target = side ? (levels & 65535) : (levels >> 16);
         int dx;
         if (target > 86)
             target = 86;

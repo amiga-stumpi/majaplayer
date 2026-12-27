@@ -210,6 +210,9 @@ mt_cia_timer_a_code:
 	beq	.1
 	endc
 
+	ifd	MAJA_VU
+	bsr	vu_capture		; previous interval, before scheduling DMA
+	endc
 	bsr	mt_music		; music with sfx inserted
 .1:	movem.l (sp)+,d2-d7/a2-a6
 	rts

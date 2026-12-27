@@ -270,6 +270,10 @@ n_enable	rs.b	1
 	else
 n_reserved2	rs.b	3
 	endc
+	ifd	MAJA_VU
+n_vuper	rs.w	1
+n_vuvol	rs.w	1
+	endc
 n_sizeof	rs.b	0
 
 
@@ -618,6 +622,9 @@ _mt_init:
 	move.l	mt_timerval(a4),d0
 	divu	#125,d0
 	move.b	d0,CIAB+CIATALO
+	ifd	MAJA_VU
+	move.w	d0,vu_latch
+	endc
 	lsr.w	#8,d0
 	move.b	d0,CIAB+CIATAHI
 	endc
@@ -716,6 +723,9 @@ resetch:
 
 	move.w	#320,n_period(a0)	; make sure period is not illegal
 	clr.w	n_volume(a0)
+	ifd	MAJA_VU
+	clr.l	n_vuper(a0)
+	endc
 	clr.w	n_sfxlen(a0)
 	clr.w	n_funk(a0)
 	clr.b	n_sfxpri(a0)
@@ -1230,24 +1240,36 @@ set_all_volumes:
 	move.b	(a0,d0.w),d0
 	and.b	mt_chan1+n_enable(a4),d0
 	move.w	d0,AUD0VOL(a6)
+	ifd	MAJA_VU
+	move.w	d0,mt_chan1+n_vuvol(a4)
+	endc
 .1:	tst.b	mt_chan2+n_sfxpri(a4)
 	bne	.2
 	move.w	mt_chan2+n_volume(a4),d0
 	move.b	(a0,d0.w),d0
 	and.b	mt_chan2+n_enable(a4),d0
 	move.w	d0,AUD1VOL(a6)
+	ifd	MAJA_VU
+	move.w	d0,mt_chan2+n_vuvol(a4)
+	endc
 .2:	tst.b	mt_chan3+n_sfxpri(a4)
 	bne	.3
 	move.w	mt_chan3+n_volume(a4),d0
 	move.b	(a0,d0.w),d0
 	and.b	mt_chan3+n_enable(a4),d0
 	move.w	d0,AUD2VOL(a6)
+	ifd	MAJA_VU
+	move.w	d0,mt_chan3+n_vuvol(a4)
+	endc
 .3:	tst.b	mt_chan4+n_sfxpri(a4)
 	bne	.4
 	move.w	mt_chan4+n_volume(a4),d0
 	move.b	(a0,d0.w),d0
 	and.b	mt_chan4+n_enable(a4),d0
 	move.w	d0,AUD3VOL(a6)
+	ifd	MAJA_VU
+	move.w	d0,mt_chan4+n_vuvol(a4)
+	endc
 .4:	rts
 
 
@@ -1543,8 +1565,14 @@ start_sfx:
 	move.w	d0,n_replen(a2)
 	move.w	n_sfxper(a2),d0
 	move.w	d0,AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	d0,n_vuper(a2)
+	endc
 	move.w	d0,n_period(a2)
 	move.w	n_sfxvol(a2),AUDVOL(a5)
+	ifd	MAJA_VU
+	move.w	n_sfxvol(a2),n_vuvol(a2)
+	endc
 
 	move.w	d7,n_sfxlen(a2)		; don't call start_sfx again
 
@@ -1629,6 +1657,9 @@ mt_pernop:
 ; just set the current period
 
 	move.w	n_period(a2),AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	n_period(a2),n_vuper(a2)
+	endc
 mt_nop:
 	rts
 
@@ -1669,6 +1700,9 @@ mt_playvoice:
 .2:	tst.l	(a2)			; n_note/cmd: any note or cmd set?
 	bne	.3
 	move.w	n_period(a2),AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	n_period(a2),n_vuper(a2)
+	endc
 .3:	move.l	d6,(a2)
 
 	moveq	#15,d5
@@ -1771,6 +1805,9 @@ set_len_start:
 	and.b	n_enable(a2),d1
 	endc
 	move.w	d1,AUDVOL(a5)
+	ifd	MAJA_VU
+	move.w	d1,n_vuvol(a2)
+	endc
 
 	; remember if sample is looped
 	; @@@ FIXME: also need to check if n_loopstart equals n_start
@@ -1881,6 +1918,9 @@ set_period:
 .3:	move.l	n_start(a2),AUDLC(a5)
 	move.w	n_length(a2),AUDLEN(a5)
 	move.w	d2,AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	d2,n_vuper(a2)
+	endc
 	lea	mt_dmaon(pc),a0
 	or.w	d0,(a0)
 
@@ -1939,6 +1979,9 @@ set_toneporta:
 	bsr	mt_updatefunk
 
 .4:	move.w	d2,AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	d2,n_vuper(a2)
+	endc
 	rts
 
 
@@ -1994,6 +2037,9 @@ mt_arpeggio:
 	; set period with arpeggio offset from note table
 	move.l	n_pertab(a2),a0
 	move.w	(a0,d4.w),AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	(a0,d4.w),n_vuper(a2)
+	endc
 .4:	rts
 
 arptab:
@@ -2024,6 +2070,9 @@ do_porta_up:
 	moveq	#113,d1
 .1:	move.w	d1,n_period(a2)
 	move.w	d1,AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	d1,n_vuper(a2)
+	endc
 	rts
 
 
@@ -2050,6 +2099,9 @@ do_porta_down:
 	move.w	#856,d1
 .1:	move.w	d1,n_period(a2)
 	move.w	d1,AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	d1,n_vuper(a2)
+	endc
 	rts
 
 
@@ -2103,6 +2155,9 @@ mt_toneporta_nc:
 	move.w	-(a0),d2
 
 .5:	move.w	d2,AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	d2,n_vuper(a2)
+	endc
 .6	rts
 
 
@@ -2155,6 +2210,9 @@ mt_vibrato_nc:
 	ext.w	d0
 	add.w	n_period(a2),d0
 	move.w	d0,AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	d0,n_vuper(a2)
+	endc
 
 	; increase vibratopos by speed
 	add.b	d4,n_vibratopos(a2)
@@ -2234,12 +2292,18 @@ mt_tremolo:
 	bls	.11
 	moveq	#64,d0
 .11:	move.w	n_period(a2),AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	n_period(a2),n_vuper(a2)
+	endc
 	ifeq	MINIMAL
 	move.l	mt_MasterVolTab(a4),a0
 	move.b	(a0,d0.w),d0
 	and.b	n_enable(a2),d0
 	endc
 	move.w	d0,AUDVOL(a5)
+	ifd	MAJA_VU
+	move.w	d0,n_vuvol(a2)
+	endc
 
 	; increase tremolopos by speed
 	add.b	d4,n_tremolopos(a2)
@@ -2273,12 +2337,18 @@ vol_slide_down:
 set_vol:
 	move.w	d0,n_volume(a2)
 	move.w	n_period(a2),AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	n_period(a2),n_vuper(a2)
+	endc
 	ifeq	MINIMAL
 	move.l	mt_MasterVolTab(a4),a0
 	move.b	(a0,d0.w),d0
 	and.b	n_enable(a2),d0
 	endc
 	move.w	d0,AUDVOL(a5)
+	ifd	MAJA_VU
+	move.w	d0,n_vuvol(a2)
+	endc
 	rts
 
 
@@ -2310,6 +2380,9 @@ mt_volchange:
 	and.b	n_enable(a2),d4
 	endc
 	move.w	d4,AUDVOL(a5)
+	ifd	MAJA_VU
+	move.w	d4,n_vuvol(a2)
+	endc
 	rts
 
 
@@ -2353,6 +2426,9 @@ mt_setspeed:
 	move.l	mt_timerval(a4),d0
 	divu	d4,d0
 	move.b	d0,CIAB+CIATALO
+	ifd	MAJA_VU
+	move.w	d0,vu_latch
+	endc
 	lsr.w	#8,d0
 	move.b	d0,CIAB+CIATAHI
 	rts
@@ -2576,6 +2652,9 @@ mt_notecut:
 	bne	.1
 	move.w	d7,n_volume(a2)
 	move.w	d7,AUDVOL(a5)
+	ifd	MAJA_VU
+	move.w	d7,n_vuvol(a2)
+	endc
 .1:	rts
 
 
@@ -2589,6 +2668,9 @@ mt_notedelay:
 	bne	.2
 .1:	rts
 .2:	move.w	n_period(a2),AUDPER(a5)
+	ifd	MAJA_VU
+	move.w	n_period(a2),n_vuper(a2)
+	endc
 	bra	do_retrigger
 
 

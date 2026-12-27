@@ -1,10 +1,10 @@
-# MajaPlayer 0.18-dev
+# MajaPlayer 0.19-dev
 
 Development branch based on MajaRadio 0.15 (3b80531). PAL Amiga, MC68000,
 Kickstart/Workbench 1.3 target. The GX-635DB inspired interface uses a fixed
 640 x 256 four-colour custom screen. Hardware verification is pending.
 
-In 0.18-dev the main timer samples the meters every 40 ms with immediate
+In 0.19-dev the main timer samples the meters every 40 ms with immediate
 attack and half-distance decay. The reels still advance ten times per second.
 Both turn clockwise. Tape descends on the outside of the right supply reel
 and rises on the left take-up reel. The fuller reel turns more slowly. The shared animation leaves the guides intact.
@@ -27,10 +27,23 @@ or bsdsocket.library is required for local playback.
 - Click the volume dial around its circumference to select one of 17 levels.
   ModInfo shows the sample names. Project / Info shows the credits.
 - The counter shows elapsed seconds. POS is the current order and order count.
-  Tape fill approximates progress from the order list. Meter deflection uses
-  the two pairs of tracker channel volumes scaled by master volume, not PCM peaks.
+  Tape fill approximates progress from the order list.
 - Dialog sizes, archive preferences, Autoplay and Loop use MajaPlayer.conf.
   Existing MajaRadio.conf files are left untouched.
+
+## Stereo meters
+
+A small optional MAJA_VU hook in ptplayer records the previous CIA tick's
+trigger mask, sample and loop data, actual period and effective gain.
+The UI estimates playback positions from the timer and period, probes 16
+points per tick and sums signed PCM for channels 0+3 (left) and 1+2 (right).
+The display combines mean absolute signal and peaks. A decaying one-shot
+can now reach zero even if the tracker volume stays at 64.
+
+This is an estimate before the analog filter. Short peaks between probes,
+DMA timing, pause and long network stalls can affect the reading.
+The metadata ring takes 4352 bytes and uses ordinary RAM. A reader falling
+more than 63 ticks behind discards stale positions and waits for retriggers.
 
 ## Radio
 
@@ -67,6 +80,12 @@ To exercise the same tests under vamos with machine68k installed
 
     /opt/amiga/bin/m68k-amigaos-gcc -m68000 -mcrt=nix13 -O1 tests/deck.c -o build/check68k
     vamos -C 68000 -m 4096 build/check68k
+
+Run make test68k with vamos and machine68k to exercise the 68000 ptplayer
+interrupt path against RAM substitutes for the CIA and Paula registers.
+The test checks a decaying synthetic impulse at fixed gain and a master
+volume change. The separate PCM tests cover cancellation, stereo routing,
+loops, invalid addresses, playback rates and counter wraparound.
 
 On an actual PAL A500, verify startup without a stack, both local filename
 styles, queue transitions, pause/resume, sound and animation, then radio
