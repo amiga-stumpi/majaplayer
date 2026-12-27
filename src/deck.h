@@ -102,7 +102,7 @@ static void pack_mask(UBYTE *mask, int fill) {
 static void spin(struct RastPort *rp, int side, int fill, int moving) {
     int index;
     if (moving)
-        phase[side] = (phase[side] + 8 + (15 - fill) / 2) % 360;
+        phase[side] = (phase[side] + 360 - (8 + (15 - fill) / 2)) % 360;
     index = phase[side] / 10;
     tape.Planes[0] = tape_masks + side * 3136;
     if (old_fill[side] != fill) {
@@ -118,33 +118,46 @@ static void spin(struct RastPort *rp, int side, int fill, int moving) {
     BltBitMap(&logo, 0, 0, &result, stamp[0], stamp[1], 64, 32, 0xe0, 1, 0);
     BltBitMap(&light, 0, 0, &shine, 0, 0, 224, 112, 0xc0, 1, 0);
     BltBitMap(&result, 0, 0, &shine, 0, 0, 224, 112, 0x20, 1, 0);
-    BltBitMapRastPort(&both, 0, 0, rp, 68 + 280 * side, 23, 224, 112, 0xc0);
+    /* Leave the static panel corners intact. The shared frame was cut from
+       the left reel and includes its tape, not the right guide path. */
+    static const WORD strips[][3] = {
+        /* top, height, horizontal inset */
+        {0, 12, 48}, {12, 14, 22}, {26, 61, 0}, {87, 14, 22}, {101, 11, 48}
+    };
+    for (int i = 0; i < 5; ++i) {
+        int y = strips[i][0], h = strips[i][1], x = strips[i][2];
+        BltBitMapRastPort(&both, x, y, rp, 68 + 280 * side + x, 23 + y,
+                          224 - 2 * x, h, 0xc0);
+    }
 }
-static void animate(struct AppState *app, int moving) {
+static void update_deck(struct AppState *app, int moving, int reels_due) {
     struct RastPort *rp = app->win->RPort;
     ULONG levels = 0;
     int side, fill = 0;
-    if (g_player_active) {
+    if (g_player_active && reels_due) {
         int length = g_mod_header[950];
         if (length > 1)
             fill = maja_order() * 15 / (length - 1);
         if (fill > 15)
             fill = 15;
-        if (!paused)
-            levels = maja_levels();
     }
+    if (g_player_active && !paused)
+        levels = maja_levels();
     for (side = 0; side < 2; side++) {
         int x = 83 + 129 * side;
         int target = ((side ? (levels & 65535) : (levels >> 16)) * volume) / 96;
         int dx;
         if (target > 86)
             target = 86;
+        if (reels_due)
+            spin(rp, side, side ? fill : 15 - fill, moving);
+        if (moving && target == meter[side])
+            continue;
         if (!moving || target > meter[side])
             meter[side] = target;
         else
-            meter[side] = (meter[side] * 2 + target) / 3;
+            meter[side] = (meter[side] + target) / 2;
         dx = meter[side] - 43;
-        spin(rp, side, side ? fill : 15 - fill, moving);
         restore(rp, x - 46, 188, 93, 27);
         SetAPen(rp, 1);
         Move(rp, x, 214);
@@ -152,7 +165,20 @@ static void animate(struct AppState *app, int moving) {
         Move(rp, x + 1, 214);
         Draw(rp, x + dx + 1, 189 + dx * dx / 448);
     }
-    draw_time(rp);
+    if (reels_due)
+        draw_time(rp);
+}
+static void animate(struct AppState *app, int moving) {
+    update_deck(app, moving, 1);
+}
+/* 25 Hz PAL timer. Keep the more expensive reel blits at 10 Hz. */
+static void deck_tick(struct AppState *app) {
+    static int elapsed_ms;
+    elapsed_ms += 40;
+    int due = elapsed_ms >= 100;
+    if (due)
+        elapsed_ms -= 100;
+    update_deck(app, 1, due);
 }
 static const WORD knob[][2] = {{-17, 9},   {-21, 6},  {-24, 2}, {-24, -1}, {-22, -5}, {-19, -8},
                                {-13, -10}, {-7, -12}, {0, -12}, {7, -12},  {13, -10}, {19, -8},

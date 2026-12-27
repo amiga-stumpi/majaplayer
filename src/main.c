@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaPlayer v0.16-dev"
-#define MAJA_INFO_VERSION "v0.16-dev"
-#define MAJA_VERSION "MajaPlayer v0.16-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaPlayer v0.17-dev"
+#define MAJA_INFO_VERSION "v0.17-dev"
+#define MAJA_VERSION "MajaPlayer v0.17-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
@@ -1621,7 +1621,7 @@ static void timer_queue(struct TimerState *timer)
         return;
     timer->req->tr_node.io_Command = TR_ADDREQUEST;
     timer->req->tr_time.tv_secs = 0;
-    timer->req->tr_time.tv_micro = 100000;
+    timer->req->tr_time.tv_micro = 40000;
     SendIO((struct IORequest *)timer->req);
     timer->pending = 1;
 }
@@ -2799,13 +2799,13 @@ int main(void)
         struct IntuiMessage *msg;
         ULONG signals = Wait(sigmask);
         if (timer_ok && (signals & timer_sigmask)) {
-            while (GetMsg(timer.port) != 0) {
+            if (GetMsg(timer.port) != 0) {
                 timer.pending = 0;
+                timer_queue(&timer);
                 check_playback_end(&app);
                 if (g_player_active && !paused)
-                    animate(&app, 1);
+                    deck_tick(&app);
             }
-            timer_queue(&timer);
         }
         if (!(signals & window_sigmask))
             continue;

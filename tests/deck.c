@@ -37,7 +37,8 @@ void CurrentTime(ULONG *s, ULONG *u) {
     *u = 0;
 }
 void maja_volume(int n) { gain = n; }
-ULONG maja_levels(void) { return (108UL << 16) | 73; }
+static ULONG levels_test = (108UL << 16) | 73;
+ULONG maja_levels(void) { return levels_test; }
 ULONG maja_order(void) { return order; }
 void WaitBlit(void) {}
 void InitBitMap(struct BitMap *b, int n, int w, int h) {
@@ -154,6 +155,32 @@ int main(void) {
         for (int i = 0; i < 640; i++)
             fwrite(rgb[screen[j][i]], 1, 3, out);
     fclose(out);
+    /* The right-hand guide runs outside the flange towards x=548.
+       Both lower corners must equal the original panel at every angle. */
+    for (int i=0; i<36; i++) {
+        phase[1] = i*10;
+        redraw(&a);
+        for (int y=120; y<135; y++) {
+            for (int x=348; x<572; x++) {
+                int dx=x-460, dy=2*(y-79);
+                if (dx*dx+dy*dy <= 130*130) continue;
+                int z=y*640+x;
+                int bit=7-z%8;
+                int color=((panel[z/8]>>bit)&1) | (((panel[20480+z/8]>>bit)&1)<<1);
+                assert(screen[y][x]==color);
+            }
+        }
+    }
+    int start = phase[0];
+    levels_test = 128UL << 16;
+    deck_tick(&a);
+    assert(meter[0] == 69 && phase[0] == start);
+    levels_test = 128;
+    deck_tick(&a);
+    assert(meter[0] == 34 && meter[1] == 69 && phase[0] == start);
+    for(int i=2;i<25;i++) deck_tick(&a);
+    assert(phase[0] == (start+360-10*(8+5/2))%360);
+    assert(meter[0] == 0);
     int before = phase[0];
     pause_deck(&a);
     assert(paused && !gain && !mt_Enable);
