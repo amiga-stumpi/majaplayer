@@ -5,7 +5,7 @@ mods.c64.social MOD archive service.
 
 Version:
 
-    MajaRadio v0.10 by Marcel Jaehne (c)2026
+    MajaRadio v0.15 by Marcel Jaehne (c)2026
 
 ## Scope
 
@@ -24,14 +24,16 @@ Version:
 The window is dynamically resizable and the controls are recalculated on size changes.
 
 - Play: fetches a random MOD, downloads it, loads it into Chip RAM, and starts embedded ptplayer playback.
-- Stop: stops embedded playback and frees the loaded module memory.
+- Stop: stops embedded playback, clears any archive queue, and frees the loaded module memory.
 - Skip: stops the current MOD, chooses another random entry from `list.txt`, downloads it, and starts it.
 - Download: saves the currently downloaded MOD file.
-- Archiv: opens a small archive window with saved `.mod` files from the current directory. Clicking an entry loads and plays it.
-- Autoplay: when enabled, starts a new random download automatically after the current MOD reaches its song end. Enabling Autoplay disables Loop.
+- Archive: opens a dynamically resizable archive window with saved `.mod` files from the local `mods` directory. Select an entry and press Play to load it. The All checkbox queues every archived MOD, Random chooses a random archived title, and All plus Random queues all archived MODs in random order.
+- ModInfo: opens a small sample-name list for the currently loaded MOD. The list shows sample numbers 01..31 and their names from the MOD header.
+- Autoplay: when enabled, restarts the current MOD at song end, downloads the next random MOD while the current one keeps playing, and switches to the new MOD only after the download has completed. Enabling Autoplay disables Loop.
 - Loop: when enabled, keeps the current MOD looping. Loop takes precedence over Autoplay.
 - Project -> Info: opens the MajaRadio information dialog.
 - Title line: shows the currently loaded MOD title.
+- During downloads the status line shows progress such as `128kB/500kB` and only the status line is redrawn while the counter changes.
 
 ## Playback
 
@@ -73,6 +75,10 @@ For playback, header and pattern data are allocated with Fast/Slow RAM priority
 (`MEMF_FAST`) and fall back to public memory if needed. Sample data is allocated
 in Chip RAM because Paula must be able to DMA it.
 
+## Settings
+
+MajaRadio stores window and checkbox settings in `MajaRadio.conf` in the startup/current directory. On startup it restores the main window position and size, the Archive window position and size, the ModInfo window position and size, Autoplay/Loop, and the Archive `all`/`random` checkbox states. Archive and ModInfo window settings are saved when those windows close; main window settings are saved when MajaRadio exits.
+
 ## Saved filenames
 
-The Download button stores `RAM:MajaRadio.mod` under a filename derived from the current MOD title. Spaces and Amiga path separators are replaced with underscores. The Archiv button scans the current directory for saved `.mod` files and can play one directly from the list.
+The Download button creates a local `mods` directory when needed and stores `RAM:MajaRadio.mod` there under a filename derived from the current MOD title. Spaces and Amiga path separators are replaced with underscores, and the saved filename is truncated to 31 characters including the `.mod` extension. The Archive button scans only the local `mods` directory for saved `.mod` files, shows them alphabetically, supports deletion with confirmation, and can play either one title, all titles, one random title, or all titles in random order.

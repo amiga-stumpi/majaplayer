@@ -3,6 +3,8 @@
 #include <exec/memory.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
+#include <devices/timer.h>
+#include <clib/alib_protos.h>
 #include <intuition/intuition.h>
 #include <graphics/gfxbase.h>
 #include <graphics/rastport.h>
@@ -14,16 +16,20 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaRadio v0.10"
-#define MAJA_INFO_VERSION "v0.10"
-#define MAJA_VERSION "MajaRadio v0.10 by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaRadio v0.15"
+#define MAJA_INFO_VERSION "v0.15"
+#define MAJA_VERSION "MajaRadio v0.15 by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
 #define MAJA_TEMP_FILE "RAM:MajaRadio.mod"
+#define MAJA_ARCHIVE_DIR "mods"
+#define MAJA_ARCHIVE_PREFIX "mods/"
+#define MAJA_CONFIG_FILE "MajaRadio.conf"
+#define MAJA_CONFIG_BUF_SIZE 512
 
 #define GUI_MIN_W 336
-#define GUI_MIN_H 92
+#define GUI_MIN_H 112
 #define API_BUF_SIZE 2048
 #define LIST_LINE_SIZE 384
 #define HTTP_BUF_SIZE 2048
@@ -31,9 +37,17 @@
 #define URL_SIZE 256
 #define STATUS_SIZE 96
 #define SAVE_NAME_SIZE 128
+#define SAVE_FILENAME_MAX 31
+#define SAVE_BASENAME_MAX (SAVE_FILENAME_MAX - 4)
 #define ARCHIVE_MAX_FILES 64
 #define ARCHIVE_VISIBLE_ROWS 10
+#define ARCHIVE_MIN_W 300
+#define ARCHIVE_MIN_H 150
 #define MEMORY_RESERVE_BYTES 65536UL
+#define PTH_SAMPLE_OFFSET 20
+#define PTH_SAMPLE_SIZE 30
+#define PTH_SAMPLE_NAME_SIZE 22
+#define PTH_SAMPLE_COUNT 31
 #define PTH_ORDERLIST 952
 #define PTH_SIZEOF 1084
 #define PATTERN_SIZE 1024
@@ -54,6 +68,44 @@ struct ButtonRect {
     const char *label;
 };
 
+struct GuiPens {
+    UBYTE bg;
+    UBYTE fg;
+    UBYTE border;
+    UBYTE highlight;
+};
+
+static void gui_get_pens(struct Window *win, struct GuiPens *pens)
+{
+    pens->bg = win ? win->DetailPen : 0;
+    pens->fg = win ? win->BlockPen : 1;
+    if (pens->fg == pens->bg)
+        pens->fg = pens->bg ? 0 : 1;
+    pens->border = pens->fg;
+    pens->highlight = pens->fg;
+}
+
+static void gui_set_text(struct Window *win)
+{
+    struct GuiPens pens;
+
+    gui_get_pens(win, &pens);
+    SetAPen(win->RPort, pens.fg);
+    SetBPen(win->RPort, pens.bg);
+    SetDrMd(win->RPort, JAM1);
+}
+
+static void gui_clear_rect(struct Window *win, WORD x1, WORD y1, WORD x2, WORD y2)
+{
+    struct GuiPens pens;
+
+    gui_get_pens(win, &pens);
+    SetAPen(win->RPort, pens.bg);
+    RectFill(win->RPort, x1, y1, x2, y2);
+    gui_set_text(win);
+}
+
+
 struct AppState {
     struct Window *win;
     struct ButtonRect play;
@@ -61,6 +113,7 @@ struct AppState {
     struct ButtonRect skip;
     struct ButtonRect save;
     struct ButtonRect archive;
+    struct ButtonRect modinfo;
     struct ButtonRect autoplay_box;
     struct ButtonRect loop_box;
     char title[TITLE_SIZE];
@@ -72,11 +125,39 @@ struct AppState {
     int loop;
 };
 
+struct AppConfig {
+    WORD main_x;
+    WORD main_y;
+    WORD main_w;
+    WORD main_h;
+    WORD archive_x;
+    WORD archive_y;
+    WORD archive_w;
+    WORD archive_h;
+    WORD modinfo_x;
+    WORD modinfo_y;
+    WORD modinfo_w;
+    WORD modinfo_h;
+    int autoplay;
+    int loop;
+    int archive_all;
+    int archive_random;
+};
+
 static struct Amitcp13BsdSockAddrIn g_addr;
 static struct Amitcp13BsdFdSet g_rfds;
 static struct Amitcp13BsdFdSet g_wfds;
 static struct Amitcp13BsdTimeVal g_timeout;
 static ULONG g_wait_signals;
+
+struct TimerState {
+    struct MsgPort *port;
+    struct timerequest *req;
+    ULONG sigmask;
+    int device_open;
+    int pending;
+};
+
 
 extern LONG maja_pt_install(void);
 extern void maja_pt_start(APTR module, APTR samples);
@@ -96,8 +177,12 @@ static char g_selected_line[LIST_LINE_SIZE];
 static char g_file_buf[1024];
 static char g_save_name[SAVE_NAME_SIZE];
 static char g_archive_names[ARCHIVE_MAX_FILES][SAVE_NAME_SIZE];
+static char g_archive_queue[ARCHIVE_MAX_FILES][SAVE_NAME_SIZE];
 static struct FileInfoBlock g_archive_fib;
+static int g_archive_queue_count;
+static int g_archive_queue_pos;
 static UBYTE g_mod_header[PTH_SIZEOF];
+static int g_mod_header_valid;
 static char g_last_error[STATUS_SIZE];
 static APTR g_mod_mem;
 static APTR g_sample_mem;
@@ -106,6 +191,8 @@ static ULONG g_sample_size;
 static int g_player_active;
 static struct FileInfoBlock g_fib;
 static ULONG g_rand_state;
+static struct AppConfig g_config;
+static char g_config_buf[MAJA_CONFIG_BUF_SIZE];
 
 static struct IntuiText g_menu_info_text = { 0, 1, JAM2, 6, 1, 0, (UBYTE *)"Info", 0 };
 static struct MenuItem g_project_info_item = {
@@ -116,6 +203,12 @@ static struct Menu g_project_menu = {
     0, 0, 0, 62, 10, MENUENABLED, (CONST_STRPTR)"Project", &g_project_info_item,
     0, 0, 0, 0
 };
+
+static int play_archive_file(struct AppState *app, const char *filename);
+static int archive_queue_pending(void);
+static int archive_queue_play_next(struct AppState *app);
+static void archive_queue_clear(void);
+static void do_modinfo(struct AppState *app);
 
 static int call_socket(struct Library *base, int domain, int type, int protocol)
 {
@@ -373,6 +466,26 @@ static void set_status(struct AppState *app, const char *status)
     str_copy(app->status, STATUS_SIZE, status);
 }
 
+static void draw_status(struct AppState *app)
+{
+    struct RastPort *rp;
+    WORD w;
+    WORD h;
+
+    if (!app || !app->win)
+        return;
+    rp = app->win->RPort;
+    w = app->win->Width;
+    h = app->win->Height;
+    if (w < GUI_MIN_W)
+        w = GUI_MIN_W;
+    if (h < GUI_MIN_H)
+        h = GUI_MIN_H;
+    gui_clear_rect(app->win, 4, h - 18, w - 5, h - 3);
+    Move(rp, 8, h - 8);
+    Text(rp, (STRPTR)app->status, str_len(app->status));
+}
+
 static ULONG parse_ulong_value(const char *s)
 {
     ULONG value = 0;
@@ -412,6 +525,179 @@ static void build_memory_status(char *dst, int dst_size)
     str_copy(dst + str_len(dst), dst_size - str_len(dst), "K Chip ");
     append_number(dst, dst_size, chip_k);
     str_copy(dst + str_len(dst), dst_size - str_len(dst), "K");
+}
+
+static int value_in_range(ULONG value, ULONG min_value, ULONG max_value)
+{
+    return value >= min_value && value <= max_value;
+}
+
+static void config_defaults(void)
+{
+    g_config.main_x = 24;
+    g_config.main_y = 24;
+    g_config.main_w = 360;
+    g_config.main_h = 116;
+    g_config.archive_x = 0;
+    g_config.archive_y = 0;
+    g_config.archive_w = ARCHIVE_MIN_W;
+    g_config.archive_h = 190;
+    g_config.modinfo_x = 0;
+    g_config.modinfo_y = 0;
+    g_config.modinfo_w = 300;
+    g_config.modinfo_h = 190;
+    g_config.autoplay = 0;
+    g_config.loop = 0;
+    g_config.archive_all = 0;
+    g_config.archive_random = 0;
+}
+
+static int key_equals(const char *line, const char *key)
+{
+    while (*key) {
+        if (*line++ != *key++)
+            return 0;
+    }
+    return *line == '=';
+}
+
+static void config_set_value(const char *line)
+{
+    const char *value;
+    ULONG n;
+
+    value = line;
+    while (*value && *value != '=')
+        ++value;
+    if (*value == '=')
+        ++value;
+    n = parse_ulong_value(value);
+
+    if (key_equals(line, "main_x") && value_in_range(n, 0, 1000))
+        g_config.main_x = (WORD)n;
+    else if (key_equals(line, "main_y") && value_in_range(n, 0, 1000))
+        g_config.main_y = (WORD)n;
+    else if (key_equals(line, "main_w") && value_in_range(n, GUI_MIN_W, 1000))
+        g_config.main_w = (WORD)n;
+    else if (key_equals(line, "main_h") && value_in_range(n, GUI_MIN_H, 1000))
+        g_config.main_h = (WORD)n;
+    else if (key_equals(line, "archive_x") && value_in_range(n, 0, 1000))
+        g_config.archive_x = (WORD)n;
+    else if (key_equals(line, "archive_y") && value_in_range(n, 0, 1000))
+        g_config.archive_y = (WORD)n;
+    else if (key_equals(line, "archive_w") && value_in_range(n, ARCHIVE_MIN_W, 1000))
+        g_config.archive_w = (WORD)n;
+    else if (key_equals(line, "archive_h") && value_in_range(n, ARCHIVE_MIN_H, 1000))
+        g_config.archive_h = (WORD)n;
+    else if (key_equals(line, "modinfo_x") && value_in_range(n, 0, 1000))
+        g_config.modinfo_x = (WORD)n;
+    else if (key_equals(line, "modinfo_y") && value_in_range(n, 0, 1000))
+        g_config.modinfo_y = (WORD)n;
+    else if (key_equals(line, "modinfo_w") && value_in_range(n, 220, 1000))
+        g_config.modinfo_w = (WORD)n;
+    else if (key_equals(line, "modinfo_h") && value_in_range(n, 90, 1000))
+        g_config.modinfo_h = (WORD)n;
+    else if (key_equals(line, "autoplay"))
+        g_config.autoplay = n ? 1 : 0;
+    else if (key_equals(line, "loop"))
+        g_config.loop = n ? 1 : 0;
+    else if (key_equals(line, "archive_all"))
+        g_config.archive_all = n ? 1 : 0;
+    else if (key_equals(line, "archive_random"))
+        g_config.archive_random = n ? 1 : 0;
+}
+
+static void config_parse_buffer(LONG len)
+{
+    LONG i;
+    int pos = 0;
+    char line[80];
+
+    for (i = 0; i < len; ++i) {
+        char c = g_config_buf[i];
+        if (c == '\r')
+            continue;
+        if (c == '\n') {
+            line[pos] = 0;
+            if (pos > 0 && line[0] != '#')
+                config_set_value(line);
+            pos = 0;
+        } else if (pos < (int)sizeof(line) - 1) {
+            line[pos++] = c;
+        }
+    }
+    if (pos > 0) {
+        line[pos] = 0;
+        if (line[0] != '#')
+            config_set_value(line);
+    }
+    if (g_config.loop)
+        g_config.autoplay = 0;
+}
+
+static void load_config(void)
+{
+    BPTR fh;
+    LONG len;
+
+    config_defaults();
+    fh = Open((STRPTR)MAJA_CONFIG_FILE, MODE_OLDFILE);
+    if (!fh)
+        return;
+    len = Read(fh, g_config_buf, sizeof(g_config_buf));
+    Close(fh);
+    if (len > 0)
+        config_parse_buffer(len);
+}
+
+static void config_write_line(BPTR fh, const char *key, ULONG value)
+{
+    char line[40];
+
+    str_copy(line, sizeof(line), key);
+    str_copy(line + str_len(line), sizeof(line) - str_len(line), "=");
+    append_number(line, sizeof(line), value);
+    str_copy(line + str_len(line), sizeof(line) - str_len(line), "\n");
+    Write(fh, (APTR)line, str_len(line));
+}
+
+static void save_config(void)
+{
+    BPTR fh;
+
+    fh = Open((STRPTR)MAJA_CONFIG_FILE, MODE_NEWFILE);
+    if (!fh)
+        return;
+    Write(fh, (APTR)"# MajaRadio configuration\n", 26);
+    config_write_line(fh, "main_x", (ULONG)g_config.main_x);
+    config_write_line(fh, "main_y", (ULONG)g_config.main_y);
+    config_write_line(fh, "main_w", (ULONG)g_config.main_w);
+    config_write_line(fh, "main_h", (ULONG)g_config.main_h);
+    config_write_line(fh, "archive_x", (ULONG)g_config.archive_x);
+    config_write_line(fh, "archive_y", (ULONG)g_config.archive_y);
+    config_write_line(fh, "archive_w", (ULONG)g_config.archive_w);
+    config_write_line(fh, "archive_h", (ULONG)g_config.archive_h);
+    config_write_line(fh, "modinfo_x", (ULONG)g_config.modinfo_x);
+    config_write_line(fh, "modinfo_y", (ULONG)g_config.modinfo_y);
+    config_write_line(fh, "modinfo_w", (ULONG)g_config.modinfo_w);
+    config_write_line(fh, "modinfo_h", (ULONG)g_config.modinfo_h);
+    config_write_line(fh, "autoplay", (ULONG)g_config.autoplay);
+    config_write_line(fh, "loop", (ULONG)g_config.loop);
+    config_write_line(fh, "archive_all", (ULONG)g_config.archive_all);
+    config_write_line(fh, "archive_random", (ULONG)g_config.archive_random);
+    Close(fh);
+}
+
+static void update_main_config(const struct AppState *app)
+{
+    if (!app || !app->win)
+        return;
+    g_config.main_x = app->win->LeftEdge;
+    g_config.main_y = app->win->TopEdge;
+    g_config.main_w = app->win->Width;
+    g_config.main_h = app->win->Height;
+    g_config.autoplay = app->autoplay ? 1 : 0;
+    g_config.loop = app->loop ? 1 : 0;
 }
 
 static int module_size_allowed(ULONG size)
@@ -693,14 +979,34 @@ static int http_get_small(const char *url, char *out, int out_size)
     return 1;
 }
 
-static int http_download_file(const char *url, const char *filename)
+static void set_download_status(struct AppState *app, ULONG done, ULONG total)
+{
+    char line[STATUS_SIZE];
+
+    str_copy(line, sizeof(line), "Downloading... ");
+    append_number(line, sizeof(line), done / 1024UL);
+    str_copy(line + str_len(line), sizeof(line) - str_len(line), "kB/");
+    if (total)
+        append_number(line, sizeof(line), (total + 1023UL) / 1024UL);
+    else
+        append_number(line, sizeof(line), 0);
+    str_copy(line + str_len(line), sizeof(line) - str_len(line), "kB");
+    set_status(app, line);
+    draw_status(app);
+}
+
+static int http_download_file(struct AppState *app, const char *url, const char *filename, ULONG total_size)
 {
     BPTR fh;
     int fd;
     int header_done = 0;
     int r;
     int off;
+    LONG body_bytes;
+    ULONG downloaded = 0;
+    ULONG shown_k = 0xffffffffUL;
 
+    set_download_status(app, 0, total_size);
     fd = open_http_socket(url, g_http_path, sizeof(g_http_path));
     if (fd < 0)
         return 0;
@@ -729,11 +1035,18 @@ static int http_download_file(const char *url, const char *filename)
                 continue;
             header_done = 1;
         }
-        if (r - off > 0) {
-            if (Write(fh, g_http_buf + off, r - off) != r - off) {
+        body_bytes = r - off;
+        if (body_bytes > 0) {
+            if (Write(fh, g_http_buf + off, body_bytes) != body_bytes) {
                 Close(fh);
                 call_close_socket(SocketBase, fd);
                 return 0;
+            }
+            downloaded += (ULONG)body_bytes;
+            if (downloaded / 1024UL != shown_k ||
+                (total_size && downloaded >= total_size)) {
+                shown_k = downloaded / 1024UL;
+                set_download_status(app, downloaded, total_size);
             }
         }
     }
@@ -1036,6 +1349,7 @@ static int load_mod_for_player(const char *filename)
     ULONG sample_size;
 
     stop_player();
+    g_mod_header_valid = 0;
     size = file_size(filename);
     if (size <= PTH_SIZEOF)
         return 0;
@@ -1100,6 +1414,7 @@ static int load_mod_for_player(const char *filename)
         free_loaded_mod();
         return 0;
     }
+    g_mod_header_valid = 1;
     return 1;
 }
 
@@ -1109,6 +1424,19 @@ static int launch_player(void)
         return 0;
     if (!maja_pt_install())
         return 0;
+    maja_pt_start(g_mod_mem, g_sample_mem);
+    g_player_active = 1;
+    return 1;
+}
+
+static int restart_player_from_beginning(void)
+{
+    if (!g_mod_mem)
+        return 0;
+    maja_pt_stop();
+    if (!maja_pt_install())
+        return 0;
+    mt_SongEnd = 0;
     maja_pt_start(g_mod_mem, g_sample_mem);
     g_player_active = 1;
     return 1;
@@ -1154,7 +1482,13 @@ static void layout(struct AppState *app)
     app->archive.y = y + 20;
     app->archive.w = save_w;
     app->archive.h = 16;
-    app->archive.label = "Archiv";
+    app->archive.label = "Archive";
+
+    app->modinfo.x = app->save.x;
+    app->modinfo.y = y + 40;
+    app->modinfo.w = save_w;
+    app->modinfo.h = 16;
+    app->modinfo.label = "ModInfo";
 
     app->autoplay_box.x = 8;
     app->autoplay_box.y = y + 20;
@@ -1172,8 +1506,14 @@ static void layout(struct AppState *app)
 static void draw_button(struct Window *win, const struct ButtonRect *b)
 {
     struct RastPort *rp = win->RPort;
+    struct GuiPens pens;
 
-    SetAPen(rp, 1);
+    gui_get_pens(win, &pens);
+    SetAPen(rp, pens.bg);
+    RectFill(rp, b->x + 1, b->y + 1, b->x + b->w - 1, b->y + b->h - 1);
+    SetAPen(rp, pens.border);
+    SetBPen(rp, pens.bg);
+    SetDrMd(rp, JAM1);
     Move(rp, b->x, b->y);
     Draw(rp, b->x + b->w, b->y);
     Draw(rp, b->x + b->w, b->y + b->h);
@@ -1183,11 +1523,34 @@ static void draw_button(struct Window *win, const struct ButtonRect *b)
     Text(rp, (STRPTR)b->label, str_len(b->label));
 }
 
+static void draw_button_pressed(struct Window *win, const struct ButtonRect *b)
+{
+    struct RastPort *rp = win->RPort;
+    struct GuiPens pens;
+
+    gui_get_pens(win, &pens);
+    SetAPen(rp, pens.highlight);
+    RectFill(rp, b->x + 1, b->y + 1, b->x + b->w - 1, b->y + b->h - 1);
+    SetAPen(rp, pens.bg);
+    SetBPen(rp, pens.highlight);
+    SetDrMd(rp, JAM1);
+    Move(rp, b->x + 8, b->y + 12);
+    Text(rp, (STRPTR)b->label, str_len(b->label));
+    gui_set_text(win);
+}
+
+static void flash_button(struct Window *win, const struct ButtonRect *b)
+{
+    draw_button_pressed(win, b);
+    Delay(2);
+    draw_button(win, b);
+}
+
 static void draw_checkbox(struct Window *win, const struct ButtonRect *b, int checked)
 {
     struct RastPort *rp = win->RPort;
 
-    SetAPen(rp, 1);
+    gui_set_text(win);
     Move(rp, b->x, b->y);
     Draw(rp, b->x + b->w, b->y);
     Draw(rp, b->x + b->w, b->y + b->h);
@@ -1212,11 +1575,7 @@ static void redraw(struct AppState *app)
         w = GUI_MIN_W;
     if (h < GUI_MIN_H)
         h = GUI_MIN_H;
-    SetAPen(rp, 0);
-    RectFill(rp, 2, 10, w - 3, h - 3);
-    SetAPen(rp, 1);
-    SetBPen(rp, 0);
-    SetDrMd(rp, JAM1);
+    gui_clear_rect(app->win, 2, 10, w - 3, h - 3);
     Move(rp, 8, 20);
     Text(rp, (STRPTR)"Title:", 6);
     Move(rp, 58, 20);
@@ -1226,10 +1585,10 @@ static void redraw(struct AppState *app)
     draw_button(app->win, &app->skip);
     draw_button(app->win, &app->save);
     draw_button(app->win, &app->archive);
+    draw_button(app->win, &app->modinfo);
     draw_checkbox(app->win, &app->autoplay_box, app->autoplay);
     draw_checkbox(app->win, &app->loop_box, app->loop);
-    Move(rp, 8, h - 8);
-    Text(rp, (STRPTR)app->status, str_len(app->status));
+    draw_status(app);
 }
 
 static int hit(const struct ButtonRect *b, WORD x, WORD y)
@@ -1246,6 +1605,7 @@ static int hit_checkbox(const struct ButtonRect *b, WORD x, WORD y)
 
 static void do_play(struct AppState *app)
 {
+    archive_queue_clear();
     app->have_mod = 0;
     g_last_error[0] = 0;
     debug_reset();
@@ -1262,7 +1622,7 @@ static void do_play(struct AppState *app)
     }
     set_status(app, "Downloading MOD...");
     redraw(app);
-    if (!http_download_file(app->url, MAJA_TEMP_FILE)) {
+    if (!http_download_file(app, app->url, MAJA_TEMP_FILE, app->mod_size)) {
         set_status(app, "Download failed");
         redraw(app);
         return;
@@ -1287,6 +1647,7 @@ static void do_play(struct AppState *app)
 
 static void do_stop(struct AppState *app)
 {
+    archive_queue_clear();
     stop_player();
     set_status(app, "Stopped");
     redraw(app);
@@ -1295,9 +1656,132 @@ static void do_stop(struct AppState *app)
 static void do_skip(struct AppState *app)
 {
     stop_player();
+    if (archive_queue_play_next(app))
+        return;
     set_status(app, "Skipping...");
     redraw(app);
     do_play(app);
+}
+
+static int timer_init(struct TimerState *timer)
+{
+    timer->port = 0;
+    timer->req = 0;
+    timer->sigmask = 0;
+    timer->device_open = 0;
+    timer->pending = 0;
+
+    timer->port = CreatePort(0, 0);
+    if (!timer->port)
+        return 0;
+    timer->req = (struct timerequest *)CreateExtIO(timer->port, sizeof(struct timerequest));
+    if (!timer->req) {
+        DeletePort(timer->port);
+        timer->port = 0;
+        return 0;
+    }
+    if (OpenDevice((STRPTR)TIMERNAME, UNIT_VBLANK, (struct IORequest *)timer->req, 0) != 0) {
+        DeleteExtIO((struct IORequest *)timer->req);
+        DeletePort(timer->port);
+        timer->req = 0;
+        timer->port = 0;
+        return 0;
+    }
+    timer->device_open = 1;
+    timer->sigmask = 1UL << timer->port->mp_SigBit;
+    return 1;
+}
+
+static void timer_queue(struct TimerState *timer)
+{
+    if (!timer || !timer->device_open || timer->pending)
+        return;
+    timer->req->tr_node.io_Command = TR_ADDREQUEST;
+    timer->req->tr_time.tv_secs = 0;
+    timer->req->tr_time.tv_micro = 500000;
+    SendIO((struct IORequest *)timer->req);
+    timer->pending = 1;
+}
+
+static void timer_cleanup(struct TimerState *timer)
+{
+    if (!timer)
+        return;
+    if (timer->req) {
+        if (timer->pending) {
+            AbortIO((struct IORequest *)timer->req);
+            WaitIO((struct IORequest *)timer->req);
+            timer->pending = 0;
+        }
+        if (timer->device_open) {
+            CloseDevice((struct IORequest *)timer->req);
+            timer->device_open = 0;
+        }
+        DeleteExtIO((struct IORequest *)timer->req);
+        timer->req = 0;
+    }
+    if (timer->port) {
+        DeletePort(timer->port);
+        timer->port = 0;
+    }
+    timer->sigmask = 0;
+}
+
+static void do_autoplay_next(struct AppState *app)
+{
+    char old_title[TITLE_SIZE];
+    ULONG old_mod_size;
+
+    str_copy(old_title, sizeof(old_title), app->title);
+    old_mod_size = app->mod_size;
+
+    if (!restart_player_from_beginning()) {
+        stop_player();
+        set_status(app, "Autoplay restart failed");
+        draw_status(app);
+        return;
+    }
+
+    g_last_error[0] = 0;
+    set_status(app, "Fetching random MOD...");
+    draw_status(app);
+    if (!fetch_random_mod_info(app)) {
+        str_copy(app->title, TITLE_SIZE, old_title);
+        app->mod_size = old_mod_size;
+        set_status(app, g_last_error[0] ? g_last_error : "API failed");
+        draw_status(app);
+        return;
+    }
+    if (!module_size_allowed(app->mod_size)) {
+        str_copy(app->title, TITLE_SIZE, old_title);
+        app->mod_size = old_mod_size;
+        set_status(app, "MOD too large");
+        draw_status(app);
+        return;
+    }
+    if (!http_download_file(app, app->url, MAJA_TEMP_FILE, app->mod_size)) {
+        str_copy(app->title, TITLE_SIZE, old_title);
+        app->mod_size = old_mod_size;
+        set_status(app, "Download failed");
+        draw_status(app);
+        return;
+    }
+    app->have_mod = 1;
+    set_status(app, "Loading MOD...");
+    draw_status(app);
+    if (!load_mod_for_player(MAJA_TEMP_FILE)) {
+        set_status(app, "MOD load failed");
+        redraw(app);
+        return;
+    }
+    if (!launch_player()) {
+        set_status(app, "Player init failed");
+        redraw(app);
+        return;
+    }
+    mt_SongEnd = 0;
+    set_status(app, "Playing");
+    redraw(app);
 }
 
 static void check_playback_end(struct AppState *app)
@@ -1308,11 +1792,13 @@ static void check_playback_end(struct AppState *app)
         mt_SongEnd = 0;
         return;
     }
-    if (app->autoplay) {
+    if (archive_queue_pending()) {
         stop_player();
-        set_status(app, "Autoplay next...");
-        redraw(app);
-        do_play(app);
+        if (archive_queue_play_next(app))
+            return;
+    }
+    if (app->autoplay) {
+        do_autoplay_next(app);
         return;
     }
     stop_player();
@@ -1364,7 +1850,7 @@ static void build_save_name(struct AppState *app)
 
     if (!src || !src[0])
         src = "MajaRadio_saved";
-    for (i = 0; src[i] && pos < SAVE_NAME_SIZE - 5; ++i) {
+    for (i = 0; src[i] && pos < SAVE_BASENAME_MAX; ++i) {
         char c = src[i];
         if (c == ' ' || c == '/' || c == ':' || c == '\\')
             c = '_';
@@ -1387,15 +1873,46 @@ static void build_save_name(struct AppState *app)
     g_save_name[pos] = 0;
 }
 
+static int ensure_archive_dir(void)
+{
+    BPTR lock;
+
+    lock = Lock((STRPTR)MAJA_ARCHIVE_DIR, ACCESS_READ);
+    if (lock) {
+        UnLock(lock);
+        return 1;
+    }
+    lock = CreateDir((STRPTR)MAJA_ARCHIVE_DIR);
+    if (lock) {
+        UnLock(lock);
+        return 1;
+    }
+    return 0;
+}
+
+static void build_archive_path(char *dst, int dst_size, const char *filename)
+{
+    str_copy(dst, dst_size, MAJA_ARCHIVE_PREFIX);
+    str_copy(dst + str_len(dst), dst_size - str_len(dst), filename);
+}
+
 static void do_save(struct AppState *app)
 {
+    char path[SAVE_NAME_SIZE + 16];
+
     if (!app->have_mod) {
         set_status(app, "No MOD loaded");
         redraw(app);
         return;
     }
     build_save_name(app);
-    if (copy_file(MAJA_TEMP_FILE, g_save_name))
+    if (!ensure_archive_dir()) {
+        set_status(app, "Save failed");
+        redraw(app);
+        return;
+    }
+    build_archive_path(path, sizeof(path), g_save_name);
+    if (copy_file(MAJA_TEMP_FILE, path))
         set_status(app, "Saved current MOD");
     else
         set_status(app, "Save failed");
@@ -1438,15 +1955,49 @@ static void title_from_filename(char *dst, int dst_size, const char *filename)
         str_copy(dst, dst_size, "Archived MOD");
 }
 
+static int archive_name_compare(const char *a, const char *b)
+{
+    char ca;
+    char cb;
+
+    while (*a || *b) {
+        ca = ascii_lower(*a);
+        cb = ascii_lower(*b);
+        if (ca < cb)
+            return -1;
+        if (ca > cb)
+            return 1;
+        if (*a)
+            ++a;
+        if (*b)
+            ++b;
+    }
+    return 0;
+}
+
+static void sort_archive_files(int count)
+{
+    int i;
+    int j;
+    char tmp[SAVE_NAME_SIZE];
+
+    for (i = 0; i < count - 1; ++i) {
+        for (j = i + 1; j < count; ++j) {
+            if (archive_name_compare(g_archive_names[i], g_archive_names[j]) > 0) {
+                str_copy(tmp, sizeof(tmp), g_archive_names[i]);
+                str_copy(g_archive_names[i], SAVE_NAME_SIZE, g_archive_names[j]);
+                str_copy(g_archive_names[j], SAVE_NAME_SIZE, tmp);
+            }
+        }
+    }
+}
+
 static int scan_archive_files(void)
 {
-    struct Process *proc = (struct Process *)FindTask(0);
     BPTR lock;
     int count = 0;
 
-    if (!proc)
-        return 0;
-    lock = DupLock(proc->pr_CurrentDir);
+    lock = Lock((STRPTR)MAJA_ARCHIVE_DIR, ACCESS_READ);
     if (!lock)
         return 0;
     if (!Examine(lock, &g_archive_fib)) {
@@ -1460,56 +2011,220 @@ static int scan_archive_files(void)
         }
     }
     UnLock(lock);
+    sort_archive_files(count);
     return count;
 }
 
-static void draw_archive_window(struct Window *win, int count)
+static int archive_visible_rows(struct Window *win)
+{
+    int rows;
+
+    rows = ((int)win->Height - 88) / 10;
+    if (rows < 3)
+        rows = 3;
+    if (rows > ARCHIVE_MAX_FILES)
+        rows = ARCHIVE_MAX_FILES;
+    return rows;
+}
+
+static int archive_clamp_top(int top, int count, int visible_rows)
+{
+    int max_top = count - visible_rows;
+
+    if (max_top < 0)
+        max_top = 0;
+    if (top < 0)
+        return 0;
+    if (top > max_top)
+        return max_top;
+    return top;
+}
+
+static void layout_archive_controls(struct Window *win,
+                                    struct ButtonRect *up,
+                                    struct ButtonRect *down,
+                                    struct ButtonRect *play,
+                                    struct ButtonRect *del,
+                                    struct ButtonRect *all_box,
+                                    struct ButtonRect *random_box)
+{
+    WORD bottom_y = (WORD)(win->Height - 24);
+    WORD check_y = (WORD)(win->Height - 62);
+
+    up->x = (WORD)(win->Width - 36);
+    up->y = 18;
+    up->w = 28;
+    up->h = 14;
+    up->label = "Up";
+    down->x = (WORD)(win->Width - 36);
+    down->y = 38;
+    down->w = 28;
+    down->h = 14;
+    down->label = "Dn";
+    all_box->x = 8;
+    all_box->y = check_y;
+    all_box->w = 10;
+    all_box->h = 10;
+    all_box->label = "all";
+    random_box->x = 74;
+    random_box->y = check_y;
+    random_box->w = 10;
+    random_box->h = 10;
+    random_box->label = "random";
+    play->x = (WORD)(win->Width / 2 - 68);
+    play->y = bottom_y;
+    play->w = 56;
+    play->h = 14;
+    play->label = "Play";
+    del->x = (WORD)(play->x + 72);
+    del->y = bottom_y;
+    del->w = 64;
+    del->h = 14;
+    del->label = "Delete";
+}
+
+static void draw_archive_window(struct Window *win, int count, int top, int selected,
+                                const struct ButtonRect *up,
+                                const struct ButtonRect *down,
+                                const struct ButtonRect *play,
+                                const struct ButtonRect *del,
+                                const struct ButtonRect *all_box,
+                                const struct ButtonRect *random_box,
+                                int all_checked,
+                                int random_checked)
 {
     struct RastPort *rp = win->RPort;
     int i;
-    int rows = count;
+    int visible_rows = archive_visible_rows(win);
+    int rows = count - top;
+    int idx;
+    char info[40];
 
-    if (rows > ARCHIVE_VISIBLE_ROWS)
-        rows = ARCHIVE_VISIBLE_ROWS;
-    SetAPen(rp, 0);
-    RectFill(rp, 2, 10, win->Width - 3, win->Height - 3);
-    SetAPen(rp, 1);
-    SetBPen(rp, 0);
-    SetDrMd(rp, JAM1);
+    if (rows > visible_rows)
+        rows = visible_rows;
+    if (rows < 0)
+        rows = 0;
+
+    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
+
     Move(rp, 8, 22);
     if (count == 0) {
         Text(rp, (STRPTR)"No archived MODs", 16);
-        return;
+    } else {
+        for (i = 0; i < rows; ++i) {
+            idx = top + i;
+            if (idx == selected) {
+                struct GuiPens pens;
+                gui_get_pens(win, &pens);
+                SetAPen(rp, pens.highlight);
+                RectFill(rp, 6, (WORD)(15 + i * 10), win->Width - 42, (WORD)(25 + i * 10));
+                SetAPen(rp, pens.bg);
+                SetBPen(rp, pens.highlight);
+            } else {
+                gui_set_text(win);
+            }
+            SetDrMd(rp, JAM1);
+            Move(rp, 8, (WORD)(24 + i * 10));
+            Text(rp, (STRPTR)g_archive_names[idx], str_len(g_archive_names[idx]));
+        }
     }
-    for (i = 0; i < rows; ++i) {
-        Move(rp, 8, (WORD)(24 + i * 10));
-        Text(rp, (STRPTR)g_archive_names[i], str_len(g_archive_names[i]));
+
+    gui_set_text(win);
+    draw_button(win, up);
+    draw_button(win, down);
+    draw_checkbox(win, all_box, all_checked);
+    draw_checkbox(win, random_box, random_checked);
+    draw_button(win, play);
+    draw_button(win, del);
+
+    Move(rp, 8, (WORD)(win->Height - 40));
+    str_copy(info, sizeof(info), "Files ");
+    append_number(info, sizeof(info), (ULONG)count);
+    if (count > visible_rows) {
+        str_copy(info + str_len(info), sizeof(info) - str_len(info), "  Scroll ");
+        append_number(info, sizeof(info), (ULONG)(top + 1));
     }
-    if (count > ARCHIVE_VISIBLE_ROWS) {
-        Move(rp, 8, (WORD)(24 + ARCHIVE_VISIBLE_ROWS * 10));
-        Text(rp, (STRPTR)"Only first 10 shown", 19);
+    Text(rp, (STRPTR)info, str_len(info));
+}
+
+static void archive_queue_clear(void)
+{
+    g_archive_queue_count = 0;
+    g_archive_queue_pos = 0;
+}
+
+static int archive_queue_pending(void)
+{
+    return g_archive_queue_pos < g_archive_queue_count;
+}
+
+static void archive_queue_shuffle(void)
+{
+    int i;
+    int j;
+    char tmp[SAVE_NAME_SIZE];
+
+    for (i = g_archive_queue_count - 1; i > 0; --i) {
+        j = (int)(next_random() % (ULONG)(i + 1));
+        if (j != i) {
+            str_copy(tmp, sizeof(tmp), g_archive_queue[i]);
+            str_copy(g_archive_queue[i], SAVE_NAME_SIZE, g_archive_queue[j]);
+            str_copy(g_archive_queue[j], SAVE_NAME_SIZE, tmp);
+        }
     }
 }
 
-static void play_archive_file(struct AppState *app, const char *filename)
+static void archive_queue_from_archive(int count, int random_order)
 {
+    int i;
+
+    archive_queue_clear();
+    if (count > ARCHIVE_MAX_FILES)
+        count = ARCHIVE_MAX_FILES;
+    for (i = 0; i < count; ++i)
+        str_copy(g_archive_queue[i], SAVE_NAME_SIZE, g_archive_names[i]);
+    g_archive_queue_count = count;
+    g_archive_queue_pos = 0;
+    if (random_order)
+        archive_queue_shuffle();
+}
+
+static int archive_queue_play_next(struct AppState *app)
+{
+    char name[SAVE_NAME_SIZE];
+
+    if (!archive_queue_pending())
+        return 0;
+    str_copy(name, sizeof(name), g_archive_queue[g_archive_queue_pos]);
+    ++g_archive_queue_pos;
+    if (!play_archive_file(app, name))
+        return 0;
+    return 1;
+}
+
+static int play_archive_file(struct AppState *app, const char *filename)
+{
+    char path[SAVE_NAME_SIZE + 16];
+
     set_status(app, "Loading archive...");
     redraw(app);
-    if (!load_mod_for_player(filename)) {
+    build_archive_path(path, sizeof(path), filename);
+    if (!load_mod_for_player(path)) {
         set_status(app, "Archive load failed");
         redraw(app);
-        return;
+        return 0;
     }
     if (!launch_player()) {
         set_status(app, "Player init failed");
         redraw(app);
-        return;
+        return 0;
     }
     mt_SongEnd = 0;
     app->have_mod = 0;
     title_from_filename(app->title, TITLE_SIZE, filename);
     set_status(app, "Playing archive");
     redraw(app);
+    return 1;
 }
 
 static void draw_info_window(struct Window *win)
@@ -1517,11 +2232,7 @@ static void draw_info_window(struct Window *win)
     struct RastPort *rp = win->RPort;
     struct ButtonRect ok;
 
-    SetAPen(rp, 0);
-    RectFill(rp, 2, 10, win->Width - 3, win->Height - 3);
-    SetAPen(rp, 1);
-    SetBPen(rp, 0);
-    SetDrMd(rp, JAM1);
+    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
     Move(rp, 12, 24);
     Text(rp, (STRPTR)"MajaRadio for Kick1.3", str_len("MajaRadio for Kick1.3"));
     Move(rp, 12, 38);
@@ -1596,47 +2307,143 @@ static void do_info(struct AppState *app)
                 draw_info_window(win);
                 EndRefresh(win, TRUE);
             } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
-                if (hit(&ok, mx, my))
+                if (hit(&ok, mx, my)) {
+                    flash_button(win, &ok);
                     done = 1;
+                }
             }
         }
     }
     CloseWindow(win);
 }
 
-static void do_archive(struct AppState *app)
+static int modinfo_visible_rows(struct Window *win)
+{
+    int rows;
+
+    rows = ((int)win->Height - 42) / 10;
+    if (rows < 4)
+        rows = 4;
+    if (rows > PTH_SAMPLE_COUNT)
+        rows = PTH_SAMPLE_COUNT;
+    return rows;
+}
+
+static int modinfo_clamp_top(int top, int visible_rows)
+{
+    int max_top = PTH_SAMPLE_COUNT - visible_rows;
+
+    if (max_top < 0)
+        max_top = 0;
+    if (top < 0)
+        return 0;
+    if (top > max_top)
+        return max_top;
+    return top;
+}
+
+static void sample_name(char *dst, int dst_size, int sample_index)
+{
+    int i;
+    int end;
+    int offset = PTH_SAMPLE_OFFSET + sample_index * PTH_SAMPLE_SIZE;
+
+    for (i = 0; i < PTH_SAMPLE_NAME_SIZE && i < dst_size - 1; ++i)
+        dst[i] = (char)g_mod_header[offset + i];
+    dst[i] = 0;
+    end = str_len(dst);
+    while (end > 0 && (dst[end - 1] == ' ' || dst[end - 1] == 0)) {
+        --end;
+        dst[end] = 0;
+    }
+    if (dst[0] == 0)
+        str_copy(dst, dst_size, "-");
+}
+
+static void draw_modinfo_window(struct Window *win, int top,
+                                const struct ButtonRect *up,
+                                const struct ButtonRect *down)
+{
+    struct RastPort *rp = win->RPort;
+    int rows = modinfo_visible_rows(win);
+    int i;
+    int idx;
+    char line[48];
+    char name[24];
+
+    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
+
+    Move(rp, 8, 22);
+    Text(rp, (STRPTR)"No  Sample", str_len("No  Sample"));
+    for (i = 0; i < rows; ++i) {
+        idx = top + i;
+        if (idx >= PTH_SAMPLE_COUNT)
+            break;
+        sample_name(name, sizeof(name), idx);
+        line[0] = (char)('0' + ((idx + 1) / 10));
+        line[1] = (char)('0' + ((idx + 1) % 10));
+        line[2] = ' ';
+        line[3] = ' ';
+        line[4] = 0;
+        str_copy(line + 4, sizeof(line) - 4, name);
+        Move(rp, 8, (WORD)(36 + i * 10));
+        Text(rp, (STRPTR)line, str_len(line));
+    }
+    draw_button(win, up);
+    draw_button(win, down);
+}
+
+static void do_modinfo(struct AppState *app)
 {
     struct NewWindow nw;
     struct Window *win;
     ULONG sigmask;
     int done = 0;
-    int count;
-    int selected = -1;
-    char selected_name[SAVE_NAME_SIZE];
+    int top = 0;
+    struct ButtonRect up;
+    struct ButtonRect down;
 
-    selected_name[0] = 0;
-    count = scan_archive_files();
+    if (!g_mod_header_valid) {
+        set_status(app, "No MOD loaded");
+        redraw(app);
+        return;
+    }
 
     memset(&nw, 0, sizeof(nw));
-    nw.LeftEdge = app->win->LeftEdge + 16;
-    nw.TopEdge = app->win->TopEdge + 16;
-    nw.Width = 300;
-    nw.Height = 150;
+    nw.LeftEdge = g_config.modinfo_x;
+    nw.TopEdge = g_config.modinfo_y;
+    nw.Width = g_config.modinfo_w;
+    nw.Height = g_config.modinfo_h;
     nw.DetailPen = 0;
     nw.BlockPen = 1;
-    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW;
+    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_NEWSIZE;
     nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
-               WFLG_SMART_REFRESH | WFLG_ACTIVATE;
-    nw.Title = (UBYTE *)"Archiv";
+               WFLG_SIZEGADGET | WFLG_SMART_REFRESH | WFLG_ACTIVATE;
+    nw.Title = (UBYTE *)"ModInfo";
+    nw.MinWidth = 220;
+    nw.MinHeight = 90;
+    nw.MaxWidth = 1000;
+    nw.MaxHeight = 1000;
     nw.Type = WBENCHSCREEN;
 
     win = OpenWindow(&nw);
     if (!win) {
-        set_status(app, "Archive window failed");
+        set_status(app, "ModInfo window failed");
         redraw(app);
         return;
     }
-    draw_archive_window(win, count);
+    up.x = (WORD)(win->Width - 36);
+    up.y = 18;
+    up.w = 28;
+    up.h = 14;
+    up.label = "Up";
+    down.x = (WORD)(win->Width - 36);
+    down.y = 38;
+    down.w = 28;
+    down.h = 14;
+    down.label = "Dn";
+    top = modinfo_clamp_top(top, modinfo_visible_rows(win));
+    draw_modinfo_window(win, top, &up, &down);
     sigmask = 1UL << win->UserPort->mp_SigBit;
 
     while (!done) {
@@ -1652,22 +2459,282 @@ static void do_archive(struct AppState *app)
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(win);
-                draw_archive_window(win, count);
+                up.x = (WORD)(win->Width - 36);
+                down.x = up.x;
+                top = modinfo_clamp_top(top, modinfo_visible_rows(win));
+                draw_modinfo_window(win, top, &up, &down);
+                EndRefresh(win, TRUE);
+            } else if (cls == IDCMP_NEWSIZE) {
+                up.x = (WORD)(win->Width - 36);
+                down.x = up.x;
+                top = modinfo_clamp_top(top, modinfo_visible_rows(win));
+                draw_modinfo_window(win, top, &up, &down);
+            } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (hit(&up, mx, my)) {
+                    flash_button(win, &up);
+                    top = modinfo_clamp_top(top - 1, modinfo_visible_rows(win));
+                    draw_modinfo_window(win, top, &up, &down);
+                } else if (hit(&down, mx, my)) {
+                    flash_button(win, &down);
+                    top = modinfo_clamp_top(top + 1, modinfo_visible_rows(win));
+                    draw_modinfo_window(win, top, &up, &down);
+                }
+            }
+        }
+    }
+    g_config.modinfo_x = win->LeftEdge;
+    g_config.modinfo_y = win->TopEdge;
+    g_config.modinfo_w = win->Width;
+    g_config.modinfo_h = win->Height;
+    save_config();
+    CloseWindow(win);
+}
+
+static void draw_delete_confirm_window(struct Window *win, const char *filename,
+                                       const struct ButtonRect *yes,
+                                       const struct ButtonRect *cancel)
+{
+    struct RastPort *rp = win->RPort;
+    char shown[SAVE_NAME_SIZE];
+
+    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
+    Move(rp, 12, 26);
+    Text(rp, (STRPTR)"Delete selected MOD?", str_len("Delete selected MOD?"));
+    str_copy(shown, sizeof(shown), filename);
+    shown[31] = 0;
+    Move(rp, 12, 44);
+    Text(rp, (STRPTR)shown, str_len(shown));
+    draw_button(win, yes);
+    draw_button(win, cancel);
+}
+
+static int confirm_archive_delete(const char *filename)
+{
+    struct NewWindow nw;
+    struct Window *win;
+    ULONG sigmask;
+    int done = 0;
+    int confirmed = 0;
+    struct ButtonRect yes;
+    struct ButtonRect cancel;
+
+    yes.x = 56;
+    yes.y = 66;
+    yes.w = 64;
+    yes.h = 14;
+    yes.label = "Delete";
+    cancel.x = 146;
+    cancel.y = 66;
+    cancel.w = 64;
+    cancel.h = 14;
+    cancel.label = "Cancel";
+
+    memset(&nw, 0, sizeof(nw));
+    nw.LeftEdge = 0;
+    nw.TopEdge = 0;
+    nw.Width = 270;
+    nw.Height = 92;
+    nw.DetailPen = 0;
+    nw.BlockPen = 1;
+    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW;
+    nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
+               WFLG_SMART_REFRESH | WFLG_ACTIVATE;
+    nw.Title = (UBYTE *)"Confirm Delete";
+    nw.Type = WBENCHSCREEN;
+
+    win = OpenWindow(&nw);
+    if (!win)
+        return 0;
+    draw_delete_confirm_window(win, filename, &yes, &cancel);
+    sigmask = 1UL << win->UserPort->mp_SigBit;
+
+    while (!done) {
+        struct IntuiMessage *msg;
+        Wait(sigmask);
+        while ((msg = (struct IntuiMessage *)GetMsg(win->UserPort)) != 0) {
+            ULONG cls = msg->Class;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
+            UWORD code = msg->Code;
+            ReplyMsg((struct Message *)msg);
+            if (cls == IDCMP_CLOSEWINDOW) {
+                done = 1;
+            } else if (cls == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(win);
+                draw_delete_confirm_window(win, filename, &yes, &cancel);
                 EndRefresh(win, TRUE);
             } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
-                if (mx >= 4 && mx < win->Width - 4 && my >= 14) {
-                    selected = (my - 16) / 10;
-                    if (selected >= 0 && selected < count && selected < ARCHIVE_VISIBLE_ROWS) {
-                        str_copy(selected_name, SAVE_NAME_SIZE, g_archive_names[selected]);
-                        done = 1;
-                    }
+                if (hit(&yes, mx, my)) {
+                    flash_button(win, &yes);
+                    confirmed = 1;
+                    done = 1;
+                } else if (hit(&cancel, mx, my)) {
+                    flash_button(win, &cancel);
+                    done = 1;
                 }
             }
         }
     }
     CloseWindow(win);
-    if (selected_name[0])
+    return confirmed;
+}
+
+static void do_archive(struct AppState *app)
+{
+    struct NewWindow nw;
+    struct Window *win;
+    ULONG sigmask;
+    int done = 0;
+    int count;
+    int selected = -1;
+    int top = 0;
+    int row;
+    int delete_failed = 0;
+    int all_checked = g_config.archive_all;
+    int random_checked = g_config.archive_random;
+    int queue_started = 0;
+    char selected_name[SAVE_NAME_SIZE];
+    char delete_path[SAVE_NAME_SIZE + 16];
+    struct ButtonRect up;
+    struct ButtonRect down;
+    struct ButtonRect play;
+    struct ButtonRect del;
+    struct ButtonRect all_box;
+    struct ButtonRect random_box;
+
+    selected_name[0] = 0;
+    count = scan_archive_files();
+
+    memset(&nw, 0, sizeof(nw));
+    nw.LeftEdge = g_config.archive_x;
+    nw.TopEdge = g_config.archive_y;
+    nw.Width = g_config.archive_w;
+    nw.Height = g_config.archive_h;
+    nw.DetailPen = 0;
+    nw.BlockPen = 1;
+    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_NEWSIZE;
+    nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
+               WFLG_SIZEGADGET | WFLG_SMART_REFRESH | WFLG_ACTIVATE;
+    nw.Title = (UBYTE *)"Archive";
+    nw.MinWidth = ARCHIVE_MIN_W;
+    nw.MinHeight = ARCHIVE_MIN_H;
+    nw.MaxWidth = 1000;
+    nw.MaxHeight = 1000;
+    nw.Type = WBENCHSCREEN;
+
+    win = OpenWindow(&nw);
+    if (!win) {
+        set_status(app, "Archive window failed");
+        redraw(app);
+        return;
+    }
+    layout_archive_controls(win, &up, &down, &play, &del, &all_box, &random_box);
+    top = archive_clamp_top(top, count, archive_visible_rows(win));
+    draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+    sigmask = 1UL << win->UserPort->mp_SigBit;
+
+    while (!done) {
+        struct IntuiMessage *msg;
+        Wait(sigmask);
+        while ((msg = (struct IntuiMessage *)GetMsg(win->UserPort)) != 0) {
+            ULONG cls = msg->Class;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
+            UWORD code = msg->Code;
+            ReplyMsg((struct Message *)msg);
+            if (cls == IDCMP_CLOSEWINDOW) {
+                done = 1;
+            } else if (cls == IDCMP_REFRESHWINDOW) {
+                BeginRefresh(win);
+                layout_archive_controls(win, &up, &down, &play, &del, &all_box, &random_box);
+                top = archive_clamp_top(top, count, archive_visible_rows(win));
+                draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                EndRefresh(win, TRUE);
+            } else if (cls == IDCMP_NEWSIZE) {
+                layout_archive_controls(win, &up, &down, &play, &del, &all_box, &random_box);
+                top = archive_clamp_top(top, count, archive_visible_rows(win));
+                draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+            } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (hit(&up, mx, my)) {
+                    flash_button(win, &up);
+                    top = archive_clamp_top(top - 1, count, archive_visible_rows(win));
+                    draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                } else if (hit(&down, mx, my)) {
+                    flash_button(win, &down);
+                    top = archive_clamp_top(top + 1, count, archive_visible_rows(win));
+                    draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                } else if (hit_checkbox(&all_box, mx, my)) {
+                    all_checked = !all_checked;
+                    draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                } else if (hit_checkbox(&random_box, mx, my)) {
+                    random_checked = !random_checked;
+                    draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                } else if (hit(&play, mx, my)) {
+                    flash_button(win, &play);
+                    if (count > 0 && all_checked) {
+                        archive_queue_from_archive(count, random_checked);
+                        queue_started = 1;
+                        done = 1;
+                    } else if (count > 0 && random_checked) {
+                        selected = (int)(next_random() % (ULONG)count);
+                        str_copy(selected_name, SAVE_NAME_SIZE, g_archive_names[selected]);
+                        done = 1;
+                    } else if (selected >= 0 && selected < count) {
+                        str_copy(selected_name, SAVE_NAME_SIZE, g_archive_names[selected]);
+                        done = 1;
+                    }
+                } else if (hit(&del, mx, my)) {
+                    flash_button(win, &del);
+                    if (selected >= 0 && selected < count &&
+                        confirm_archive_delete(g_archive_names[selected])) {
+                        build_archive_path(delete_path, sizeof(delete_path), g_archive_names[selected]);
+                        if (DeleteFile((STRPTR)delete_path)) {
+                            count = scan_archive_files();
+                            if (selected >= count)
+                                selected = count - 1;
+                            if (selected < 0)
+                                selected = -1;
+                            top = archive_clamp_top(top, count, archive_visible_rows(win));
+                        } else {
+                            delete_failed = 1;
+                        }
+                        draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                    } else {
+                        draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                    }
+                } else if (mx >= 4 && mx < win->Width - 34 && my >= 14 &&
+                           my < 14 + archive_visible_rows(win) * 10) {
+                    row = (my - 16) / 10;
+                    if (row >= 0 && row < archive_visible_rows(win) && top + row < count) {
+                        selected = top + row;
+                        draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
+                    }
+                }
+            }
+        }
+    }
+    g_config.archive_x = win->LeftEdge;
+    g_config.archive_y = win->TopEdge;
+    g_config.archive_w = win->Width;
+    g_config.archive_h = win->Height;
+    g_config.archive_all = all_checked ? 1 : 0;
+    g_config.archive_random = random_checked ? 1 : 0;
+    save_config();
+    CloseWindow(win);
+    if (delete_failed) {
+        set_status(app, "Delete failed");
+        redraw(app);
+    }
+    if (queue_started) {
+        if (!archive_queue_play_next(app)) {
+            archive_queue_clear();
+            set_status(app, "Archive queue empty");
+            redraw(app);
+        }
+    } else if (selected_name[0]) {
+        archive_queue_clear();
         play_archive_file(app, selected_name);
+    }
 }
 
 static int init_libraries(void)
@@ -1695,13 +2762,13 @@ static int open_app_window(struct AppState *app)
     struct NewWindow nw;
 
     memset(&nw, 0, sizeof(nw));
-    nw.LeftEdge = 24;
-    nw.TopEdge = 24;
-    nw.Width = 360;
-    nw.Height = 96;
+    nw.LeftEdge = g_config.main_x;
+    nw.TopEdge = g_config.main_y;
+    nw.Width = g_config.main_w;
+    nw.Height = g_config.main_h;
     nw.DetailPen = 0;
     nw.BlockPen = 1;
-    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_NEWSIZE | IDCMP_INTUITICKS | IDCMP_MENUPICK;
+    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_NEWSIZE | IDCMP_MENUPICK;
     nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
                WFLG_SIZEGADGET | WFLG_SMART_REFRESH | WFLG_ACTIVATE;
     nw.FirstGadget = 0;
@@ -1722,17 +2789,26 @@ static int open_app_window(struct AppState *app)
 int main(void)
 {
     struct AppState app;
+    struct TimerState timer;
+    ULONG window_sigmask;
+    ULONG timer_sigmask;
     ULONG sigmask;
+    int timer_ok;
     int done = 0;
 
     memset(&app, 0, sizeof(app));
-    str_copy(app.title, TITLE_SIZE, "No module loaded");
-    build_memory_status(app.status, STATUS_SIZE);
+    memset(&timer, 0, sizeof(timer));
+    archive_queue_clear();
 
     if (!init_libraries()) {
         close_libraries();
         return 20;
     }
+    load_config();
+    app.autoplay = g_config.autoplay;
+    app.loop = g_config.loop;
+    str_copy(app.title, TITLE_SIZE, "No module loaded");
+    build_memory_status(app.status, STATUS_SIZE);
     if (!open_app_window(&app)) {
         close_libraries();
         return 20;
@@ -1740,11 +2816,25 @@ int main(void)
     layout(&app);
     redraw(&app);
     SetMenuStrip(app.win, &g_project_menu);
-    sigmask = 1UL << app.win->UserPort->mp_SigBit;
+    window_sigmask = 1UL << app.win->UserPort->mp_SigBit;
+    timer_ok = timer_init(&timer);
+    timer_sigmask = timer_ok ? timer.sigmask : 0;
+    sigmask = window_sigmask | timer_sigmask;
+    if (timer_ok)
+        timer_queue(&timer);
 
     while (!done) {
         struct IntuiMessage *msg;
-        Wait(sigmask);
+        ULONG signals = Wait(sigmask);
+        if (timer_ok && (signals & timer_sigmask)) {
+            while (GetMsg(timer.port) != 0) {
+                timer.pending = 0;
+                check_playback_end(&app);
+            }
+            timer_queue(&timer);
+        }
+        if (!(signals & window_sigmask))
+            continue;
         while ((msg = (struct IntuiMessage *)GetMsg(app.win->UserPort)) != 0) {
             ULONG cls = msg->Class;
             WORD mx = msg->MouseX;
@@ -1761,22 +2851,29 @@ int main(void)
             } else if (cls == IDCMP_NEWSIZE) {
                 layout(&app);
                 redraw(&app);
-            } else if (cls == IDCMP_INTUITICKS) {
-                check_playback_end(&app);
             } else if (cls == IDCMP_MENUPICK) {
                 if (code != MENUNULL && MENUNUM(code) == 0 && ITEMNUM(code) == 0)
                     do_info(&app);
             } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
-                if (hit(&app.play, mx, my))
+                if (hit(&app.play, mx, my)) {
+                    flash_button(app.win, &app.play);
                     do_play(&app);
-                else if (hit(&app.stop, mx, my))
+                } else if (hit(&app.stop, mx, my)) {
+                    flash_button(app.win, &app.stop);
                     do_stop(&app);
-                else if (hit(&app.skip, mx, my))
+                } else if (hit(&app.skip, mx, my)) {
+                    flash_button(app.win, &app.skip);
                     do_skip(&app);
-                else if (hit(&app.save, mx, my))
+                } else if (hit(&app.save, mx, my)) {
+                    flash_button(app.win, &app.save);
                     do_save(&app);
-                else if (hit(&app.archive, mx, my))
+                } else if (hit(&app.archive, mx, my)) {
+                    flash_button(app.win, &app.archive);
                     do_archive(&app);
+                } else if (hit(&app.modinfo, mx, my)) {
+                    flash_button(app.win, &app.modinfo);
+                    do_modinfo(&app);
+                }
                 else if (hit_checkbox(&app.autoplay_box, mx, my))
                     toggle_autoplay(&app);
                 else if (hit_checkbox(&app.loop_box, mx, my))
@@ -1785,7 +2882,11 @@ int main(void)
         }
     }
 
+    timer_cleanup(&timer);
+    archive_queue_clear();
     stop_player();
+    update_main_config(&app);
+    save_config();
     ClearMenuStrip(app.win);
     CloseWindow(app.win);
     close_libraries();
