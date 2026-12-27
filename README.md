@@ -1,10 +1,32 @@
-# MajaPlayer 0.19-dev
+# MajaPlayer 0.20-dev
 
-Development branch based on MajaRadio 0.15 (3b80531). PAL Amiga, MC68000,
-Kickstart/Workbench 1.3 target. The GX-635DB inspired interface uses a fixed
-640 x 256 four-colour custom screen. Hardware verification is pending.
+Development branch based on MajaRadio 0.15 (3b80531). One MC68000 executable
+for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
 
-In 0.19-dev the main timer samples the meters every 40 ms with immediate
+## Display selection
+
+- AmigaOS 1.3 retains the original four-colour 640 x 256 PAL screen and
+  Project / Info menu. No public screen or pen allocation APIs are used.
+- AmigaOS 2.0 and later start in a draggable Workbench window. Choose
+  Project / Own screen to open the original PAL deck. Project / Workbench
+  returns to the desktop. Each launch tries Workbench first, regardless of
+  the last display used. If Workbench cannot open, the player tries PAL
+  and reports the fallback in the status line.
+- Switching opens the destination first and keeps the playback engine,
+  active queue, radio mode, volume and pause state. A failed switch leaves
+  the existing view open. The two views briefly need memory at the same time.
+- The window fits the available space and uses the screen's pixel aspect
+  ratio. A PAL high-resolution desktop typically uses a 632 x 242 interior.
+  With square pixels and enough space the same deck uses 632 x 484. It has
+  a fixed size after opening. Click positions use the same mapping.
+- On 2.x the player uses existing Workbench pens. On 3.x and later with at
+  least eight colours it requests shared pens for the original palette.
+  Actual colours depend on availability. Only the private screen calls LoadRGB4.
+- The Workbench renderer uses a 40960-byte offscreen canvas plus 1280 bytes
+  per display plane (up to eight) in Chip RAM. Window refresh updates the
+  full panel, while animation updates only the moving areas.
+
+The main timer samples the meters every 40 ms with immediate
 attack and half-distance decay. The reels still advance ten times per second.
 Both turn clockwise. Tape descends on the outside of the right supply reel
 and rises on the left take-up reel. The fuller reel turns more slowly. The shared animation leaves the guides intact.
@@ -57,7 +79,7 @@ waiting for the network. The original server tools are in www/.
 
 ## Build and verification
 
-Use m68k-amigaos-gcc with libnix13, vasmm68k_mot, Python 3 and the Amitcp13
+Use m68k-amigaos-gcc with the nix20 headers and libnix13, vasmm68k_mot, Python 3 and the Amitcp13
 headers (bsdsocket.h and socket_limits.h, as in amiga-stumpi/MiniFTP include/).
 The default toolchain prefix is /opt/amiga. Example with custom paths
 
@@ -67,6 +89,8 @@ The default toolchain prefix is /opt/amiga. Example with custom paths
 
 Output is build/MajaPlayer and build/MajaPlayer.info. For fetch diagnostics
 use make clean followed by make debug and inspect RAM:MajaRadio_debug.log.
+The compile step uses nix20 declarations for runtime-gated library routines.
+The final link uses the nix13 startup and runtime.
 The build verifies the CHIP allocation of the 103560-byte graphics hunk.
 The two screen planes need another 40960 bytes plus OS overhead.
 The original MiniMod/ptplayer replay uses a CIA timer. Sample data needs
@@ -86,6 +110,15 @@ interrupt path against RAM substitutes for the CIA and Paula registers.
 The test checks a decaying synthetic impulse at fixed gain and a master
 volume change. The separate PCM tests cover cancellation, stereo routing,
 loops, invalid addresses, playback rates and counter wraparound.
+
+The display tests in make test68k use the real 68000 data layouts and
+stand-ins for Intuition and graphics. They check V34, V36, V37 and V39,
+palette remapping, mouse coordinates, both menu directions, small desktops,
+failure recovery and resource ownership. These tests do not boot Workbench.
+
+On a real 2.x or 3.x Workbench, check a running track and a paused track in
+both directions, uncover the window, try Archive and ModInfo, then quit
+and restart to confirm the Workbench default.
 
 On an actual PAL A500, verify startup without a stack, both local filename
 styles, queue transitions, pause/resume, sound and animation, then radio

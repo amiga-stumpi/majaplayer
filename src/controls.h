@@ -35,7 +35,7 @@ static void source(struct AppState *app, int radio) {
 }
 static void deck_click(struct AppState *app, int x, int y) {
     if (x >= 546 && x <= 631 && y >= 180 && y <= 222) {
-        set_volume(app->win->RPort, x, y);
+        set_volume(deck_port(app), x, y);
         return;
     }
     if (x >= 16 && x < 281 && y >= 220 && y < 232) {

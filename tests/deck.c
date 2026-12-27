@@ -92,6 +92,8 @@ void Draw(struct RastPort *r, int x, int y) {
 typedef char *STRPTR;
 void Text(struct RastPort *r, char *s, int n) { assert(r->x + n * 8 <= 640 && r->y < 256); }
 void set_status(struct AppState *a, const char *s) { strcpy(a->status, s); }
+#define deck_port(app) ((app)->win->RPort)
+#define present(x,y,w,h) ((void)0)
 #include "../src/deck.h"
 static int g_archive_queue_count, g_archive_queue_pos, radio_requests, played, selected;
 static char *g_archive_names[] = {"a.mod", "b.mod", "c.mod"};

@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaPlayer v0.19-dev"
-#define MAJA_INFO_VERSION "v0.19-dev"
-#define MAJA_VERSION "MajaPlayer v0.19-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaPlayer v0.20-dev"
+#define MAJA_INFO_VERSION "v0.20-dev"
+#define MAJA_VERSION "MajaPlayer v0.20-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
@@ -185,16 +185,6 @@ static struct FileInfoBlock g_fib;
 static ULONG g_rand_state;
 static struct AppConfig g_config;
 static char g_config_buf[MAJA_CONFIG_BUF_SIZE];
-
-static struct IntuiText g_menu_info_text = { 0, 1, JAM2, 6, 1, 0, (UBYTE *)"Info", 0 };
-static struct MenuItem g_project_info_item = {
-    0, 0, 0, 88, 10, ITEMTEXT | ITEMENABLED | HIGHCOMP, 0,
-    (APTR)&g_menu_info_text, 0, 0, 0, MENUNULL
-};
-static struct Menu g_project_menu = {
-    0, 0, 0, 62, 10, MENUENABLED, (CONST_STRPTR)"Project", &g_project_info_item,
-    0, 0, 0, 0
-};
 
 static int play_archive_file(struct AppState *app, const char *filename);
 static int archive_queue_pending(void);
@@ -459,6 +449,7 @@ static void set_status(struct AppState *app, const char *status)
 }
 
 #include "vu.h"
+#include "workbench.h"
 #include "deck.h"
 static void do_archive(struct AppState *app);
 static void local_step(struct AppState *app, int direction);
@@ -669,10 +660,12 @@ static void update_main_config(const struct AppState *app)
 {
     if (!app || !app->win)
         return;
-    g_config.main_x = app->win->LeftEdge;
-    g_config.main_y = app->win->TopEdge;
-    g_config.main_w = app->win->Width;
-    g_config.main_h = app->win->Height;
+    if (active_display.wb || !supports_wb()) {
+        g_config.main_x = app->win->LeftEdge;
+        g_config.main_y = app->win->TopEdge;
+        g_config.main_w = app->win->Width;
+        g_config.main_h = app->win->Height;
+    }
     g_config.autoplay = app->autoplay ? 1 : 0;
     g_config.loop = app->loop ? 1 : 0;
 }
@@ -1948,11 +1941,22 @@ static int scan_archive_files(void)
     return count;
 }
 
+/* Workbench dialog content starts below any size of system title bar. */
+static WORD dialog_width(struct Window *win)
+{
+    return active_display.wb ? win->GZZWidth : win->Width;
+}
+
+static WORD dialog_height(struct Window *win)
+{
+    return active_display.wb ? win->GZZHeight : win->Height;
+}
+
 static int archive_visible_rows(struct Window *win)
 {
     int rows;
 
-    rows = ((int)win->Height - 88) / 10;
+    rows = ((int)dialog_height(win) - 88) / 10;
     if (rows < 3)
         rows = 3;
     if (rows > ARCHIVE_MAX_FILES)
@@ -1981,15 +1985,15 @@ static void layout_archive_controls(struct Window *win,
                                     struct ButtonRect *all_box,
                                     struct ButtonRect *random_box)
 {
-    WORD bottom_y = (WORD)(win->Height - 24);
-    WORD check_y = (WORD)(win->Height - 62);
+    WORD bottom_y = (WORD)(dialog_height(win) - 24);
+    WORD check_y = (WORD)(dialog_height(win) - 62);
 
-    up->x = (WORD)(win->Width - 36);
+    up->x = (WORD)(dialog_width(win) - 36);
     up->y = 18;
     up->w = 28;
     up->h = 14;
     up->label = "Up";
-    down->x = (WORD)(win->Width - 36);
+    down->x = (WORD)(dialog_width(win) - 36);
     down->y = 38;
     down->w = 28;
     down->h = 14;
@@ -2004,7 +2008,7 @@ static void layout_archive_controls(struct Window *win,
     random_box->w = 10;
     random_box->h = 10;
     random_box->label = "random";
-    play->x = (WORD)(win->Width / 2 - 68);
+    play->x = (WORD)(dialog_width(win) / 2 - 68);
     play->y = bottom_y;
     play->w = 56;
     play->h = 14;
@@ -2038,7 +2042,7 @@ static void draw_archive_window(struct Window *win, int count, int top, int sele
     if (rows < 0)
         rows = 0;
 
-    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
+    gui_clear_rect(win, 2, 10, dialog_width(win) - 3, dialog_height(win) - 3);
 
     Move(rp, 8, 22);
     if (count == 0) {
@@ -2050,7 +2054,7 @@ static void draw_archive_window(struct Window *win, int count, int top, int sele
                 struct GuiPens pens;
                 gui_get_pens(win, &pens);
                 SetAPen(rp, pens.highlight);
-                RectFill(rp, 6, (WORD)(15 + i * 10), win->Width - 42, (WORD)(25 + i * 10));
+                RectFill(rp, 6, (WORD)(15 + i * 10), dialog_width(win) - 42, (WORD)(25 + i * 10));
                 SetAPen(rp, pens.bg);
                 SetBPen(rp, pens.highlight);
             } else {
@@ -2070,7 +2074,7 @@ static void draw_archive_window(struct Window *win, int count, int top, int sele
     draw_button(win, play);
     draw_button(win, del);
 
-    Move(rp, 8, (WORD)(win->Height - 40));
+    Move(rp, 8, (WORD)(dialog_height(win) - 40));
     str_copy(info, sizeof(info), "Files ");
     append_number(info, sizeof(info), (ULONG)count);
     if (count > visible_rows) {
@@ -2169,7 +2173,7 @@ static void draw_info_window(struct Window *win)
     struct RastPort *rp = win->RPort;
     struct ButtonRect ok;
 
-    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
+    gui_clear_rect(win, 2, 10, dialog_width(win) - 3, dialog_height(win) - 3);
     Move(rp, 12, 24);
     Text(rp, (STRPTR) "MajaPlayer for Kick1.3", str_len("MajaPlayer for Kick1.3"));
     Move(rp, 12, 38);
@@ -2195,6 +2199,21 @@ static void draw_info_window(struct Window *win)
 
 static struct Window *open_dialog(struct NewWindow *nw)
 {
+    if (active_display.wb) {
+        struct Screen *s = active_display.screen;
+        nw->Type = PUBLICSCREEN;
+        nw->Flags |= WFLG_GIMMEZEROZERO;
+        nw->IDCMPFlags |= IDCMP_INTUITICKS;
+        nw->DetailPen = active_display.wb->pen[0];
+        nw->BlockPen = active_display.wb->pen[1];
+        struct TagItem tags[] = {
+            {WA_PubScreen, (ULONG)s}, {WA_AutoAdjust, TRUE},
+            {WA_InnerWidth, nw->Width}, {WA_InnerHeight, nw->Height}, {TAG_DONE, 0}
+        };
+        struct Window *win = OpenWindowTagList(nw, tags);
+        if (win) SetFont(win->RPort, active_display.wb->font);
+        return win;
+    }
     if (nw->Width > 640)
         nw->Width = 640;
     if (nw->Height > 256)
@@ -2227,7 +2246,7 @@ static void do_info(struct AppState *app)
                WFLG_SMART_REFRESH | WFLG_ACTIVATE;
     nw.Title = (UBYTE *)"Info";
     nw.Type = CUSTOMSCREEN;
-    nw.Screen = deck_screen;
+    nw.Screen = active_display.screen;
     win = open_dialog(&nw);
     if (!win) {
         set_status(app, "Info window failed");
@@ -2247,8 +2266,8 @@ static void do_info(struct AppState *app)
         Wait(sigmask);
         while ((msg = (struct IntuiMessage *)GetMsg(win->UserPort)) != 0) {
             ULONG cls = msg->Class;
-            WORD mx = msg->MouseX;
-            WORD my = msg->MouseY;
+            WORD mx = msg->MouseX - (active_display.wb ? win->BorderLeft : 0);
+            WORD my = msg->MouseY - (active_display.wb ? win->BorderTop : 0);
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
@@ -2275,7 +2294,7 @@ static int modinfo_visible_rows(struct Window *win)
 {
     int rows;
 
-    rows = ((int)win->Height - 42) / 10;
+    rows = ((int)dialog_height(win) - 42) / 10;
     if (rows < 4)
         rows = 4;
     if (rows > PTH_SAMPLE_COUNT)
@@ -2325,7 +2344,7 @@ static void draw_modinfo_window(struct Window *win, int top,
     char line[48];
     char name[24];
 
-    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
+    gui_clear_rect(win, 2, 10, dialog_width(win) - 3, dialog_height(win) - 3);
 
     Move(rp, 8, 22);
     Text(rp, (STRPTR)"No  Sample", str_len("No  Sample"));
@@ -2379,19 +2398,19 @@ static void do_modinfo(struct AppState *app)
     nw.MaxWidth = 1000;
     nw.MaxHeight = 1000;
     nw.Type = CUSTOMSCREEN;
-    nw.Screen = deck_screen;
+    nw.Screen = active_display.screen;
     win = open_dialog(&nw);
     if (!win) {
         set_status(app, "ModInfo window failed");
         redraw(app);
         return;
     }
-    up.x = (WORD)(win->Width - 36);
+    up.x = (WORD)(dialog_width(win) - 36);
     up.y = 18;
     up.w = 28;
     up.h = 14;
     up.label = "Up";
-    down.x = (WORD)(win->Width - 36);
+    down.x = (WORD)(dialog_width(win) - 36);
     down.y = 38;
     down.w = 28;
     down.h = 14;
@@ -2405,8 +2424,8 @@ static void do_modinfo(struct AppState *app)
         Wait(sigmask);
         while ((msg = (struct IntuiMessage *)GetMsg(win->UserPort)) != 0) {
             ULONG cls = msg->Class;
-            WORD mx = msg->MouseX;
-            WORD my = msg->MouseY;
+            WORD mx = msg->MouseX - (active_display.wb ? win->BorderLeft : 0);
+            WORD my = msg->MouseY - (active_display.wb ? win->BorderTop : 0);
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
@@ -2416,13 +2435,13 @@ static void do_modinfo(struct AppState *app)
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(win);
-                up.x = (WORD)(win->Width - 36);
+                up.x = (WORD)(dialog_width(win) - 36);
                 down.x = up.x;
                 top = modinfo_clamp_top(top, modinfo_visible_rows(win));
                 draw_modinfo_window(win, top, &up, &down);
                 EndRefresh(win, TRUE);
             } else if (cls == IDCMP_NEWSIZE) {
-                up.x = (WORD)(win->Width - 36);
+                up.x = (WORD)(dialog_width(win) - 36);
                 down.x = up.x;
                 top = modinfo_clamp_top(top, modinfo_visible_rows(win));
                 draw_modinfo_window(win, top, &up, &down);
@@ -2441,8 +2460,8 @@ static void do_modinfo(struct AppState *app)
     }
     g_config.modinfo_x = win->LeftEdge;
     g_config.modinfo_y = win->TopEdge;
-    g_config.modinfo_w = win->Width;
-    g_config.modinfo_h = win->Height;
+    g_config.modinfo_w = dialog_width(win);
+    g_config.modinfo_h = dialog_height(win);
     save_config();
     CloseWindow(win);
 }
@@ -2454,7 +2473,7 @@ static void draw_delete_confirm_window(struct Window *win, const char *filename,
     struct RastPort *rp = win->RPort;
     char shown[SAVE_NAME_SIZE];
 
-    gui_clear_rect(win, 2, 10, win->Width - 3, win->Height - 3);
+    gui_clear_rect(win, 2, 10, dialog_width(win) - 3, dialog_height(win) - 3);
     Move(rp, 12, 26);
     Text(rp, (STRPTR)"Delete selected MOD?", str_len("Delete selected MOD?"));
     str_copy(shown, sizeof(shown), filename);
@@ -2498,7 +2517,7 @@ static int confirm_archive_delete(const char *filename)
                WFLG_SMART_REFRESH | WFLG_ACTIVATE;
     nw.Title = (UBYTE *)"Confirm Delete";
     nw.Type = CUSTOMSCREEN;
-    nw.Screen = deck_screen;
+    nw.Screen = active_display.screen;
     win = open_dialog(&nw);
     if (!win)
         return 0;
@@ -2510,8 +2529,8 @@ static int confirm_archive_delete(const char *filename)
         Wait(sigmask);
         while ((msg = (struct IntuiMessage *)GetMsg(win->UserPort)) != 0) {
             ULONG cls = msg->Class;
-            WORD mx = msg->MouseX;
-            WORD my = msg->MouseY;
+            WORD mx = msg->MouseX - (active_display.wb ? win->BorderLeft : 0);
+            WORD my = msg->MouseY - (active_display.wb ? win->BorderTop : 0);
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
@@ -2581,7 +2600,7 @@ static void do_archive(struct AppState *app)
     nw.MaxWidth = 1000;
     nw.MaxHeight = 1000;
     nw.Type = CUSTOMSCREEN;
-    nw.Screen = deck_screen;
+    nw.Screen = active_display.screen;
     win = open_dialog(&nw);
     if (!win) {
         set_status(app, "Archive window failed");
@@ -2598,8 +2617,8 @@ static void do_archive(struct AppState *app)
         Wait(sigmask);
         while ((msg = (struct IntuiMessage *)GetMsg(win->UserPort)) != 0) {
             ULONG cls = msg->Class;
-            WORD mx = msg->MouseX;
-            WORD my = msg->MouseY;
+            WORD mx = msg->MouseX - (active_display.wb ? win->BorderLeft : 0);
+            WORD my = msg->MouseY - (active_display.wb ? win->BorderTop : 0);
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
@@ -2665,7 +2684,7 @@ static void do_archive(struct AppState *app)
                     } else {
                         draw_archive_window(win, count, top, selected, &up, &down, &play, &del, &all_box, &random_box, all_checked, random_checked);
                     }
-                } else if (mx >= 4 && mx < win->Width - 34 && my >= 14 &&
+                } else if (mx >= 4 && mx < dialog_width(win) - 34 && my >= 14 &&
                            my < 14 + archive_visible_rows(win) * 10) {
                     row = (my - 16) / 10;
                     if (row >= 0 && row < archive_visible_rows(win) && top + row < count) {
@@ -2678,8 +2697,8 @@ static void do_archive(struct AppState *app)
     }
     g_config.archive_x = win->LeftEdge;
     g_config.archive_y = win->TopEdge;
-    g_config.archive_w = win->Width;
-    g_config.archive_h = win->Height;
+    g_config.archive_w = dialog_width(win);
+    g_config.archive_h = dialog_height(win);
     g_config.archive_all = all_checked ? 1 : 0;
     g_config.archive_random = random_checked ? 1 : 0;
     save_config();
@@ -2721,42 +2740,7 @@ static void close_libraries(void)
 
 #include "controls.h"
 
-static int open_app_window(struct AppState *app)
-{
-    struct NewScreen ns;
-    struct NewWindow nw;
-    static struct TextAttr font = {(STRPTR) "topaz.font", 8, FS_NORMAL, FPF_ROMFONT};
-    static UWORD colors[] = {0xbbb, 0x111, 0xfff, 0xfb3};
-    memset(&ns, 0, sizeof(ns));
-    ns.Width = 640;
-    ns.Height = 256;
-    ns.Depth = 2;
-    ns.DetailPen = 0;
-    ns.BlockPen = 1;
-    ns.ViewModes = HIRES;
-    ns.Type = CUSTOMSCREEN;
-    ns.Font = &font;
-    ns.DefaultTitle = (UBYTE *)MAJA_WINDOW_TITLE;
-    deck_screen = OpenScreen(&ns);
-    if (!deck_screen)
-        return 0;
-    LoadRGB4(&deck_screen->ViewPort, colors, 4);
-    deck_init();
-    memset(&nw, 0, sizeof(nw));
-    nw.Width = 640;
-    nw.Height = 256;
-    nw.DetailPen = 0;
-    nw.BlockPen = 1;
-    nw.IDCMPFlags = IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_MENUPICK;
-    nw.Flags = WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_SMART_REFRESH | WFLG_ACTIVATE;
-    nw.Title = (UBYTE *)MAJA_WINDOW_TITLE;
-    nw.Screen = deck_screen;
-    nw.Type = CUSTOMSCREEN;
-    app->win = OpenWindow(&nw);
-    if (!app->win)
-        CloseScreen(deck_screen);
-    return app->win != 0;
-}
+#include "display.h"
 
 int main(void)
 {
@@ -2780,15 +2764,23 @@ int main(void)
     app.autoplay = g_config.autoplay;
     app.loop = g_config.loop;
     str_copy(app.title, TITLE_SIZE, "No module loaded");
-    if (!open_app_window(&app)) {
+    deck_init();
+    if (!start_display(&app)) {
         close_libraries();
         return 20;
     }
-    build_memory_status(app.status, STATUS_SIZE);
+    if(supports_wb() && !active_display.wb)
+        set_status(&app,"Workbench unavailable - using own screen");
+    else
+        build_memory_status(app.status, STATUS_SIZE);
     deck_app = &app;
-    restore(app.win->RPort, 4, 11, 632, 242);
+    restore(deck_port(&app), 4, 11, 632, 242);
     redraw(&app);
-    SetMenuStrip(app.win, &g_project_menu);
+    if (!attach_menu(app.win) && supports_wb()) {
+        close_display(&active_display);
+        close_libraries();
+        return 20;
+    }
     window_sigmask = 1UL << app.win->UserPort->mp_SigBit;
     timer_ok = timer_init(&timer);
     if (!timer_ok)
@@ -2827,17 +2819,26 @@ int main(void)
                 done = 1;
             } else if (cls == IDCMP_REFRESHWINDOW) {
                 BeginRefresh(app.win);
-                restore(app.win->RPort, 4, 11, 632, 242);
+                restore(deck_port(&app), 4, 11, 632, 242);
                 redraw(&app);
                 EndRefresh(app.win, TRUE);
             } else if (cls == IDCMP_NEWSIZE) {
-                restore(app.win->RPort, 4, 11, 632, 242);
+                restore(deck_port(&app), 4, 11, 632, 242);
                 redraw(&app);
             } else if (cls == IDCMP_MENUPICK) {
-                if (code != MENUNULL && MENUNUM(code) == 0 && ITEMNUM(code) == 0)
-                    do_info(&app);
+                if (code == MENUNULL || MENUNUM(code) != 0) continue;
+                if (ITEMNUM(code) == 0) do_info(&app);
+                else if (ITEMNUM(code) == 1 && supports_wb() && !done) {
+                    if (switch_display(&app, timer_ok)) {
+                        window_sigmask = 1UL << app.win->UserPort->mp_SigBit;
+                        sigmask = window_sigmask | timer_sigmask;
+                        break;
+                    }
+                }
             } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
-                deck_click(&app, mx, my);
+                if (!active_display.wb || panel_hit(&active_display.wb->map,
+                        mx-app.win->BorderLeft,my-app.win->BorderTop,&mx,&my))
+                    deck_click(&app, mx, my);
             }
         }
     }
@@ -2848,9 +2849,7 @@ int main(void)
     update_main_config(&app);
     save_config();
     ClearMenuStrip(app.win);
-    WaitBlit();
-    CloseWindow(app.win);
-    CloseScreen(deck_screen);
+    close_display(&active_display);
     close_libraries();
     return 0;
 }

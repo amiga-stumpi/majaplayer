@@ -3,7 +3,7 @@ extern UBYTE panel[], details[], reels[], tape_masks[], composite[];
 extern ULONG maja_order(void);
 extern void maja_volume(LONG value);
 extern volatile UBYTE mt_Enable;
-static struct Screen *deck_screen;
+
 static struct BitMap face, frame, tape, result, logo, light, shine, both;
 static int radio_mode, paused, volume = 52;
 static int phase[2] = {0, 0}, old_fill[2] = {-1, -1}, meter[2];
@@ -72,11 +72,13 @@ static void draw_time(struct RastPort *rp) {
     display_text(rp, 444, 246, 3, clock, 19);
 }
 static void draw_status(struct AppState *app) {
-    struct RastPort *rp = app->win->RPort;
+    struct RastPort *rp = deck_port(app);
     paint(rp, 1, 32, 237, 407, 13);
     display_text(rp, 38, 246, 3, radio_mode ? "RADIO |" : "LOCAL |", 7);
     display_text(rp, 103, 246, 3, app->status, 41);
     draw_time(rp);
+    present(30,236,580,15);
+    present(291,121,59,12);
 }
 /* Dither the area outside the pack radius but inside the flange.
    Only rebuild when the order crosses a fill boundary. */
@@ -132,7 +134,7 @@ static void spin(struct RastPort *rp, int side, int fill, int moving) {
     }
 }
 static void update_deck(struct AppState *app, int moving, int reels_due) {
-    struct RastPort *rp = app->win->RPort;
+    struct RastPort *rp = deck_port(app);
     ULONG levels = 0;
     int side, fill = 0;
     if (g_player_active && reels_due) {
@@ -152,6 +154,7 @@ static void update_deck(struct AppState *app, int moving, int reels_due) {
             target = 86;
         if (reels_due)
             spin(rp, side, side ? 15 - fill : fill, moving);
+        if (moving && reels_due)present(68+280*side,23,224,112);
         if (moving && target == meter[side])
             continue;
         if (!moving || target > meter[side])
@@ -165,9 +168,15 @@ static void update_deck(struct AppState *app, int moving, int reels_due) {
         Draw(rp, x + dx, 189 + dx * dx / 448);
         Move(rp, x + 1, 214);
         Draw(rp, x + dx + 1, 189 + dx * dx / 448);
+        if(moving)present(x-46,188,93,27);
     }
-    if (reels_due)
+    if (reels_due) {
         draw_time(rp);
+        if(moving) {
+            present(291,121,59,12);
+            present(444,237,154,13);
+        }
+    }
 }
 static void animate(struct AppState *app, int moving) {
     update_deck(app, moving, 1);
@@ -206,10 +215,11 @@ static void set_volume(struct RastPort *rp, int x, int y) {
     if (g_player_active && !paused)
         maja_volume(volume);
     draw_knob(rp);
+    present(556,185,65,33);
 }
 static void redraw(struct AppState *app) {
     int i, active = g_player_active ? (paused ? 2 : 1) : 3;
-    struct RastPort *rp = app->win->RPort;
+    struct RastPort *rp = deck_port(app);
     paint(rp, radio_mode ? 0 : 3, 23, 223, 10, 4);
     paint(rp, radio_mode ? 3 : 0, 83, 223, 10, 4);
     paint(rp, app->autoplay ? 3 : 0, 144, 223, 10, 4);
@@ -219,6 +229,7 @@ static void redraw(struct AppState *app) {
     draw_knob(rp);
     animate(app, 0);
     draw_status(app);
+    present(4,11,632,242);
 }
 static void pause_deck(struct AppState *app) {
     if (!g_player_active)
