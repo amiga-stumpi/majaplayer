@@ -107,6 +107,7 @@ static int switch_display(struct AppState *app, int timer_ok) {
         return 0;
     }
     if (old.wb) {
+        g_config.wb_width = old.wb->map.w;
         g_config.main_x = old.win->LeftEdge;
         g_config.main_y = old.win->TopEdge;
     }

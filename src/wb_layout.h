@@ -8,39 +8,49 @@
 #define GX_STRIDE 80
 struct Projection {
     int w, h;
-    unsigned short x[GX_W], y[GX_H * 2];
+    unsigned short *x, *y;
 };
 
 static int window_capable(unsigned intuition_version, unsigned graphics_version) {
     return intuition_version >= 36 && graphics_version >= 36;
 }
 
-static int fit_panel(struct Projection *p, int maxw, int maxh, unsigned rx, unsigned ry) {
+/* Physical deck height in screen pixels at the original 632-pixel width. */
+static int panel_aspect(unsigned rx, unsigned ry, int screen_w, int screen_h) {
+    if (!rx || !ry || rx > 4096 || ry > 4096)
+        return screen_w > 2 * screen_h ? GX_H : 2 * GX_H;
+    int h = (2 * GX_H * rx + ry / 2) / ry;
+    return h > 0 && h <= 4096 ? h : 2 * GX_H;
+}
+static int panel_height(int width, int aspect) { return (width * aspect + GX_W / 2) / GX_W; }
+static int width_limit(int maxw, int maxh, int aspect) {
+    /* Largest width whose rounded height fits. */
+    int width = (maxh * GX_W + GX_W / 2 - 1) / aspect;
+    return width < maxw ? width : maxw;
+}
+static int dragged_width(int oldw, int oldh, int w, int h, int aspect) {
+    int dx = w - oldw, dy = h - oldh;
+    if (dx < 0)
+        dx = -dx;
+    if (dy < 0)
+        dy = -dy;
+    if (dy * GX_W > dx * aspect)
+        return (h * GX_W + aspect / 2) / aspect;
+    return w;
+}
+static int fit_panel(struct Projection *p, int maxw, int maxh, int aspect) {
     if (maxw <= 0 || maxh <= 0)
         return 0;
-    /* DrawInfo resolution is measured in ticks per pixel. */
-    if (!rx || !ry || rx > 4096 || ry > 4096) {
-        rx = 1;
-        ry = maxw > 2 * maxh ? 2 : 1;
-    }
-    int height = (2 * GX_H * rx + ry / 2) / ry;
-    if (height > GX_H * 2)
-        height = GX_H * 2;
-    if (height < 1)
-        return 0;
-    int width = maxw < GX_W ? maxw : GX_W;
-    if (width * height > maxh * GX_W)
-        width = maxh * GX_W / height;
-    if (width < 1)
+    int width = width_limit(maxw, maxh, aspect);
+    int height = panel_height(width, aspect);
+    if (width < 1 || height < 1)
         return 0;
     p->w = width;
-    p->h = (height * width + GX_W / 2) / GX_W;
-    if (!p->h)
-        return 0;
-    for (int i = 0; i < p->w; i++)
-        p->x[i] = GX_X + (i * GX_W + width / 2) / width;
-    for (int i = 0; i < p->h; i++)
-        p->y[i] = GX_Y + (i * GX_H + p->h / 2) / p->h;
+    p->h = height;
+    for (int i = 0; i < width; i++)
+        p->x[i] = GX_X + ((2 * i + 1) * GX_W) / (2 * width);
+    for (int i = 0; i < height; i++)
+        p->y[i] = GX_Y + ((2 * i + 1) * GX_H) / (2 * height);
     return 1;
 }
 static int panel_hit(const struct Projection *p, int x, int y, WORD *mx, WORD *my) {

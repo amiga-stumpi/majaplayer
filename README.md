@@ -1,4 +1,4 @@
-# MajaPlayer 0.20-dev
+# MajaPlayer 0.21-dev
 
 Development branch based on MajaRadio 0.15 (3b80531). One MC68000 executable
 for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
@@ -15,10 +15,15 @@ for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
 - Switching opens the destination first and keeps the playback engine,
   active queue, radio mode, volume and pause state. A failed switch leaves
   the existing view open. The two views briefly need memory at the same time.
-- The window fits the available space and uses the screen's pixel aspect
-  ratio. A PAL high-resolution desktop typically uses a 632 x 242 interior.
-  With square pixels and enough space the same deck uses 632 x 484. It has
-  a fixed size after opening. Click positions use the same mapping.
+- Drag the lower-right size gadget to shrink or enlarge the window.
+  On release the player adjusts the other dimension to preserve the deck's
+  proportions, taking the Workbench pixel aspect ratio into account. For
+  example a 632-pixel-wide panel uses 242 rows on a typical PAL high-resolution
+  screen or 484 rows with square pixels. The minimum inner width is 316
+  pixels when space permits. The maximum depends on the available screen
+  area. MajaPlayer.conf saves the panel width as wb_width and the player
+  recomputes its height on startup. Mouse hit testing uses the same sampling
+  tables as drawing. Large views reuse the Chip RAM buffer in 640-pixel tiles.
 - On 2.x the player uses existing Workbench pens. On 3.x and later with at
   least eight colours it requests shared pens for the original palette.
   Actual colours depend on availability. Only the private screen calls LoadRGB4.
@@ -114,7 +119,7 @@ loops, invalid addresses, playback rates and counter wraparound.
 The display tests in make test68k use the real 68000 data layouts and
 stand-ins for Intuition and graphics. They check V34, V36, V37 and V39,
 palette remapping, mouse coordinates, both menu directions, small desktops,
-failure recovery and resource ownership. These tests do not boot Workbench.
+resizing on both axes, tile boundaries, failure recovery and resource ownership. These tests do not boot Workbench.
 
 On a real 2.x or 3.x Workbench, check a running track and a paused track in
 both directions, uncover the window, try Archive and ModInfo, then quit

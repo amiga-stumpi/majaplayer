@@ -8,7 +8,9 @@ struct WbDeck {
     struct RastPort canvas;
     struct BitMap image, stripe;
     int owned[4], pen[4], table[8];
-    int depth, identity;
+    int depth, identity, aspect, min_w;
+    int seen_w, seen_h, pending_w, pending_h;
+    ULONG allocation;
 };
 struct Display {
     struct Window *win;
@@ -89,13 +91,19 @@ static void release_wb(struct WbDeck *wb, struct Screen *screen) {
         FreeMem(wb->image.Planes[0], 40960);
     if (wb->stripe.Planes[0])
         FreeMem(wb->stripe.Planes[0], GX_STRIDE * GX_ROWS * wb->depth);
-    FreeMem(wb, sizeof(*wb));
+    FreeMem(wb, wb->allocation);
 }
 static int open_wb(struct Display *out) {
     struct Screen *s = LockPubScreen((STRPTR) "Workbench");
     if (!s)
         return 0;
-    struct WbDeck *wb = AllocMem(sizeof(*wb), MEMF_PUBLIC | MEMF_CLEAR);
+    ULONG bytes = sizeof(struct WbDeck) + (s->Width + s->Height) * sizeof(UWORD);
+    struct WbDeck *wb = AllocMem(bytes, MEMF_PUBLIC | MEMF_CLEAR);
+    if (wb) {
+        wb->allocation = bytes;
+        wb->map.x = (UWORD *)(wb + 1);
+        wb->map.y = wb->map.x + s->Width;
+    }
     struct DrawInfo *di = GetScreenDrawInfo(s);
     struct Window *w = 0;
     if (!wb || !di || !di->dri_Font || !s->ViewPort.ColorMap || s->ViewPort.ColorMap->Count < 2)
@@ -106,7 +114,9 @@ static int open_wb(struct Display *out) {
     int maxw = s->Width - s->WBorLeft - s->WBorRight;
     int maxh = s->Height - s->WBorTop - di->dri_Font->tf_YSize - 1 - s->WBorBottom;
     unsigned rx = di->dri_Resolution.X, ry = di->dri_Resolution.Y;
-    if (!fit_panel(&wb->map, maxw, maxh, rx, ry))
+    wb->aspect = panel_aspect(rx, ry, s->Width, s->Height);
+    int preferred = g_config.wb_width >= GX_W / 2 ? g_config.wb_width : GX_W;
+    if (!fit_panel(&wb->map, preferred < maxw ? preferred : maxw, maxh, wb->aspect))
         goto fail;
     wb->font = OpenFont(&deck_font);
     if (!wb->font)
@@ -127,26 +137,41 @@ static int open_wb(struct Display *out) {
     for (int i = 1; i < wb->depth; i++)
         wb->stripe.Planes[i] = wb->stripe.Planes[0] + i * GX_STRIDE * GX_ROWS;
 
-    struct TagItem tags[] = {
-        {WA_PubScreen, (ULONG)s},
-        {WA_InnerWidth, wb->map.w},
-        {WA_InnerHeight, wb->map.h},
-        {WA_Left, g_config.main_x > 0 ? g_config.main_x : 0},
-        {WA_Top, g_config.main_y > 0 ? g_config.main_y : 0},
-        {WA_Title, (ULONG)MAJA_WINDOW_TITLE},
-        {WA_AutoAdjust, TRUE},
-        {WA_Flags,
-         WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_SIMPLE_REFRESH},
-        {WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_REFRESHWINDOW | IDCMP_MENUPICK},
-        {TAG_DONE, 0}};
+    struct TagItem tags[] = {{WA_PubScreen, (ULONG)s},
+                             {WA_InnerWidth, wb->map.w},
+                             {WA_InnerHeight, wb->map.h},
+                             {WA_Left, g_config.main_x > 0 ? g_config.main_x : 0},
+                             {WA_Top, g_config.main_y > 0 ? g_config.main_y : 0},
+                             {WA_MinWidth, 100},
+                             {WA_MinHeight, 48},
+                             {WA_MaxWidth, s->Width},
+                             {WA_MaxHeight, s->Height},
+                             {WA_Title, (ULONG)MAJA_WINDOW_TITLE},
+                             {WA_AutoAdjust, TRUE},
+                             {WA_Flags, WFLG_SIZEGADGET | WFLG_SIZEBBOTTOM | WFLG_DRAGBAR |
+                                            WFLG_CLOSEGADGET | WFLG_DEPTHGADGET | WFLG_ACTIVATE |
+                                            WFLG_SIMPLE_REFRESH},
+                             {WA_IDCMP, IDCMP_NEWSIZE | IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS |
+                                            IDCMP_REFRESHWINDOW | IDCMP_MENUPICK},
+                             {TAG_DONE, 0}};
     w = OpenWindowTagList(0, tags);
     if (!w)
         goto fail;
-    int actualw = w->Width - w->BorderLeft - w->BorderRight;
-    int actualh = w->Height - w->BorderTop - w->BorderBottom;
-    if ((wb->map.w > actualw || wb->map.h > actualh) &&
-        !fit_panel(&wb->map, actualw, actualh, rx, ry))
+    int bw = w->BorderLeft + w->BorderRight, bh = w->BorderTop + w->BorderBottom;
+    int avail = width_limit(w->Width - bw, w->Height - bh, wb->aspect);
+    if (avail < 1)
         goto fail;
+    wb->min_w = avail < GX_W / 2 ? avail : GX_W / 2;
+    WindowLimits(w, wb->min_w + bw, panel_height(wb->min_w, wb->aspect) + bh, s->Width, s->Height);
+    wb->seen_w = w->Width - bw;
+    wb->seen_h = w->Height - bh;
+    if (!fit_panel(&wb->map, wb->seen_w, wb->seen_h, wb->aspect))
+        goto fail;
+    if (wb->map.w != wb->seen_w || wb->map.h != wb->seen_h) {
+        wb->pending_w = wb->map.w;
+        wb->pending_h = wb->map.h;
+        SizeWindow(w, wb->pending_w - wb->seen_w, wb->pending_h - wb->seen_h);
+    }
     out->win = w;
     out->screen = s;
     out->wb = wb;
@@ -163,9 +188,49 @@ fail:
     UnlockPubScreen(0, s);
     return 0;
 }
+/* SizeWindow is asynchronous. Respond once to a user drag, never feed
+ * Intuition's confirmation back into a second correction. */
+static void resize_wb(struct Display *d) {
+    struct WbDeck *wb = d->wb;
+    struct Window *w = d->win;
+    if (!wb)
+        return;
+    int bw = w->BorderLeft + w->BorderRight, bh = w->BorderTop + w->BorderBottom;
+    int width = w->Width - bw, height = w->Height - bh;
+    if (width == wb->seen_w && height == wb->seen_h)
+        return;
+    int confirmed = width == wb->pending_w && height == wb->pending_h;
+    int target = dragged_width(wb->seen_w, wb->seen_h, width, height, wb->aspect);
+    wb->pending_w = wb->pending_h = 0;
+    wb->seen_w = width;
+    wb->seen_h = height;
+    if (!fit_panel(&wb->map, width, height, wb->aspect))
+        return;
+    if (confirmed || panel_height(width, wb->aspect) == height)
+        return;
+    int limit = width_limit(d->screen->Width - w->LeftEdge - bw,
+                            d->screen->Height - w->TopEdge - bh, wb->aspect);
+    if (target < wb->min_w)
+        target = wb->min_w;
+    if (target > limit)
+        target = limit;
+    if (target < wb->min_w)
+        return;
+    int target_h = panel_height(target, wb->aspect);
+    if (target != width || target_h != height) {
+        wb->pending_w = target;
+        wb->pending_h = target_h;
+        SizeWindow(w, target - width, target_h - height);
+    }
+}
+static int projection_current(struct Display *d) {
+    struct Window *w = d->win;
+    return w->Width - w->BorderLeft - w->BorderRight == d->wb->seen_w &&
+           w->Height - w->BorderTop - w->BorderBottom == d->wb->seen_h;
+}
 /* Native projections can reuse aligned words. Narrow screens use the same
  * nearest-neighbour coordinate table as the hit test. */
-static void wb_row(struct WbDeck *wb, int row, int sy, int first, int last) {
+static void wb_row(struct WbDeck *wb, int row, int sy, int first, int last, int tile) {
     UBYTE *a = wb->image.Planes[0] + GX_STRIDE * sy;
     UBYTE *b = wb->image.Planes[1] + GX_STRIDE * sy;
     for (int col = first; col <= last; col++) {
@@ -175,7 +240,7 @@ static void wb_row(struct WbDeck *wb, int row, int sy, int first, int last) {
             high = ((UWORD *)b)[col];
         } else {
             for (int i = 0; i < 16; i++) {
-                int dx = col * 16 + i - GX_X;
+                int dx = tile + col * 16 + i - GX_X;
                 low <<= 1;
                 high <<= 1;
                 if (dx < 0 || dx >= wb->map.w)
@@ -191,7 +256,7 @@ static void wb_row(struct WbDeck *wb, int row, int sy, int first, int last) {
 }
 static void present(int x, int y, int width, int height) {
     struct WbDeck *wb = active_display.wb;
-    if (!wb)
+    if (!wb || !projection_current(&active_display))
         return;
     struct Window *w = active_display.win;
     struct Projection *p = &wb->map;
@@ -204,22 +269,30 @@ static void present(int x, int y, int width, int height) {
                           w->BorderTop + y0, x1 - x0, y1 - y0, 0xc0);
         return;
     }
-    int first = (x0 + GX_X) / 16, last = (x1 + GX_X - 1) / 16;
-    for (int top = y0; top < y1; top += GX_ROWS) {
-        int rows = y1 - top;
-        if (rows > GX_ROWS)
-            rows = GX_ROWS;
-        WaitBlit();
-        for (int row = 0; row < rows; row++) {
-            if (row && p->y[top + row] == p->y[top + row - 1]) {
-                for (int bit = 0; bit < wb->depth; bit++) {
-                    UBYTE *dst = wb->stripe.Planes[bit] + row * GX_STRIDE + first * 2;
-                    memcpy(dst, dst - GX_STRIDE, (last - first + 1) * 2);
-                }
-            } else
-                wb_row(wb, row, p->y[top + row], first, last);
+    /* Tile larger views through the original 640-pixel Chip RAM buffer. */
+    for (int left = x0; left < x1;) {
+        int tile = ((left + GX_X) / 640) * 640;
+        int end = tile + 640 - GX_X;
+        if (end > x1)
+            end = x1;
+        int first = (left + GX_X - tile) / 16, last = (end + GX_X - tile - 1) / 16;
+        for (int top = y0; top < y1; top += GX_ROWS) {
+            int rows = y1 - top;
+            if (rows > GX_ROWS)
+                rows = GX_ROWS;
+            WaitBlit();
+            for (int row = 0; row < rows; row++) {
+                if (row && p->y[top + row] == p->y[top + row - 1]) {
+                    for (int bit = 0; bit < wb->depth; bit++) {
+                        UBYTE *dst = wb->stripe.Planes[bit] + row * GX_STRIDE + first * 2;
+                        memcpy(dst, dst - GX_STRIDE, (last - first + 1) * 2);
+                    }
+                } else
+                    wb_row(wb, row, p->y[top + row], first, last, tile);
+            }
+            BltBitMapRastPort(&wb->stripe, left + GX_X - tile, 0, w->RPort, w->BorderLeft + left,
+                              w->BorderTop + top, end - left, rows, 0xc0);
         }
-        BltBitMapRastPort(&wb->stripe, x0 + GX_X, 0, w->RPort, w->BorderLeft + x0,
-                          w->BorderTop + top, x1 - x0, rows, 0xc0);
+        left = end;
     }
 }

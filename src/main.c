@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaPlayer v0.20-dev"
-#define MAJA_INFO_VERSION "v0.20-dev"
-#define MAJA_VERSION "MajaPlayer v0.20-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaPlayer v0.21-dev"
+#define MAJA_INFO_VERSION "v0.21-dev"
+#define MAJA_VERSION "MajaPlayer v0.21-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
@@ -120,6 +120,7 @@ struct AppState {
 struct AppConfig {
     WORD main_x;
     WORD main_y;
+    WORD wb_width;
     WORD main_w;
     WORD main_h;
     WORD archive_x;
@@ -504,6 +505,7 @@ static void config_defaults(void)
 {
     g_config.main_x = 24;
     g_config.main_y = 24;
+    g_config.wb_width = 0;
     g_config.main_w = 360;
     g_config.main_h = 116;
     g_config.archive_x = 0;
@@ -545,6 +547,8 @@ static void config_set_value(const char *line)
         g_config.main_x = (WORD)n;
     else if (key_equals(line, "main_y") && value_in_range(n, 0, 1000))
         g_config.main_y = (WORD)n;
+    else if (key_equals(line, "wb_width") && value_in_range(n, GX_W / 2, 32767))
+        g_config.wb_width = (WORD)n;
     else if (key_equals(line, "main_w") && value_in_range(n, GUI_MIN_W, 1000))
         g_config.main_w = (WORD)n;
     else if (key_equals(line, "main_h") && value_in_range(n, GUI_MIN_H, 1000))
@@ -639,6 +643,8 @@ static void save_config(void)
     Write(fh, (APTR)"# MajaRadio configuration\n", 26);
     config_write_line(fh, "main_x", (ULONG)g_config.main_x);
     config_write_line(fh, "main_y", (ULONG)g_config.main_y);
+    if (g_config.wb_width)
+        config_write_line(fh, "wb_width", (ULONG)g_config.wb_width);
     config_write_line(fh, "main_w", (ULONG)g_config.main_w);
     config_write_line(fh, "main_h", (ULONG)g_config.main_h);
     config_write_line(fh, "archive_x", (ULONG)g_config.archive_x);
@@ -660,6 +666,8 @@ static void update_main_config(const struct AppState *app)
 {
     if (!app || !app->win)
         return;
+    if (active_display.wb)
+        g_config.wb_width = active_display.wb->map.w;
     if (active_display.wb || !supports_wb()) {
         g_config.main_x = app->win->LeftEdge;
         g_config.main_y = app->win->TopEdge;
@@ -2823,6 +2831,7 @@ int main(void)
                 redraw(&app);
                 EndRefresh(app.win, TRUE);
             } else if (cls == IDCMP_NEWSIZE) {
+                resize_wb(&active_display);
                 restore(deck_port(&app), 4, 11, 632, 242);
                 redraw(&app);
             } else if (cls == IDCMP_MENUPICK) {
@@ -2836,6 +2845,8 @@ int main(void)
                     }
                 }
             } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (active_display.wb && !projection_current(&active_display))
+                    continue;
                 if (!active_display.wb || panel_hit(&active_display.wb->map,
                         mx-app.win->BorderLeft,my-app.win->BorderTop,&mx,&my))
                     deck_click(&app, mx, my);

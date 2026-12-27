@@ -23,7 +23,7 @@ static struct ColorMap colors;
 static int locks, pens, allocated, windows, private_screens, fail_menu, fail_screen, fail_wb,
     fail_alloc, draws;
 static struct {
-    int main_x, main_y;
+    int main_x, main_y, wb_width;
 } g_config;
 struct AppState {
     struct Window *win;
@@ -118,9 +118,11 @@ static struct Window *OpenWindowTagList(struct NewWindow *nw, struct TagItem *t)
             break;
         case WA_Flags:
             assert(t->ti_Data & WFLG_DRAGBAR);
+            assert(t->ti_Data & WFLG_SIZEGADGET);
             break;
         case WA_IDCMP:
             w->IDCMPFlags = t->ti_Data;
+            assert(w->IDCMPFlags & IDCMP_NEWSIZE);
             break;
         }
     }
@@ -128,6 +130,20 @@ static struct Window *OpenWindowTagList(struct NewWindow *nw, struct TagItem *t)
     w->RPort = ports + 1;
     ++windows;
     return w;
+}
+static int requested_w, requested_h, requests;
+static void WindowLimits(struct Window *w, int minw, int minh, int maxw, int maxh) {
+    assert(minw <= w->Width && minh <= w->Height && maxw >= w->Width && maxh >= w->Height);
+    w->MinWidth = minw;
+    w->MinHeight = minh;
+}
+static void SizeWindow(struct Window *w, int dx, int dy) {
+    assert(w == &win[1] && (dx || dy));
+    requested_w = w->Width + dx;
+    requested_h = w->Height + dy;
+    assert(requested_w >= w->MinWidth && requested_h >= w->MinHeight);
+    assert(requested_w + w->LeftEdge <= pub.Width && requested_h + w->TopEdge <= pub.Height);
+    requests++;
 }
 static void CloseWindow(struct Window *w) {
     assert(w->WScreen);
@@ -144,11 +160,24 @@ static int SetMenuStrip(struct Window *w, struct Menu *m) {
 #define ClearMenuStrip(w) ((void)0)
 #define ModifyIDCMP(w, f) ((w)->IDCMPFlags = (f))
 #define ScreenToFront(s) assert((s) == &pub)
+static int check_tiles, next_pixel;
 static void BltBitMapRastPort(struct BitMap *bm, int x, int y, struct RastPort *rp, int u, int v,
                               int w, int h, int op) {
     assert(rp == ports + 1 && op == 0xc0);
     assert(x >= 0 && y >= 0 && x + w <= 640 && y + h <= bm->Rows);
     assert(u >= 4 && u + w <= win[1].Width - 4 && v >= 11 && v + h <= win[1].Height - 2);
+    if (check_tiles && v == 11) {
+        assert(u == 4 + next_pixel);
+        for (int i = 0; i < w; i++) {
+            int pen = 0;
+            for (int bit = 0; bit < bm->Depth; bit++)
+                pen |= ((bm->Planes[bit][(x + i) / 8] >> (7 - ((x + i) & 7))) & 1) << bit;
+            int sx = 4 + ((2 * next_pixel + 1) * 632) / (2 * (win[1].Width - 8));
+            static const int expected[4] = {5, 3, 4, 6};
+            assert(pen == expected[sx % 4]);
+            ++next_pixel;
+        }
+    }
     ++draws;
 }
 #include "../src/workbench.h"
@@ -176,6 +205,30 @@ static void start(int version, int width, int height, int depth, int ry) {
     info.dri_Resolution.X = 22;
     info.dri_Resolution.Y = ry;
 }
+static void drag(int width, int height, int expected) {
+    struct Window *w = active_display.win;
+    struct WbDeck *wb = active_display.wb;
+    int before = requests;
+    w->Width = width + 8;
+    w->Height = height + 13;
+    if (width != wb->seen_w || height != wb->seen_h)
+        assert(!projection_current(&active_display));
+    resize_wb(&active_display);
+    if (requests != before) {
+        w->Width = requested_w;
+        w->Height = requested_h;
+        resize_wb(&active_display);
+        assert(requests == before + 1);
+    }
+    assert(projection_current(&active_display));
+    assert(wb->map.w == expected && w->Width == expected + 8);
+    assert(wb->map.h == panel_height(expected, wb->aspect) && w->Height == wb->map.h + 13);
+    WORD mx, my;
+    int x = edge(wb->map.x, wb->map.w, 364), y = edge(wb->map.y, wb->map.h, 193);
+    assert(panel_hit(&wb->map, x, y, &mx, &my) && mx >= 364 && mx <= 366 && my >= 193 && my <= 195);
+    assert(!panel_hit(&wb->map, wb->map.w, y, &mx, &my));
+    assert(wb->map.x[wb->map.w - 1] < 636 && wb->map.y[wb->map.h - 1] < 253);
+}
 int main(void) {
     struct AppState app = {0, 42, 1};
     start(34, 640, 256, 2, 44);
@@ -202,7 +255,7 @@ int main(void) {
         /* Project a repeated 0,1,2,3 sequence through every plane. */
         memset(wb->image.Planes[0], 0x55, 80);
         memset(wb->image.Planes[1], 0x33, 80);
-        wb_row(wb, 0, 0, 0, 39);
+        wb_row(wb, 0, 0, 0, 39, 0);
         for (int i = 0; i < 16; i++) {
             int pen = 0;
             for (int bit = 0; bit < wb->depth; bit++)
@@ -241,5 +294,34 @@ int main(void) {
     close_display(&active_display);
     check_empty();
     puts("Small screen OK");
+    start(39, 1920, 1080, 4, 22);
+    assert(start_display(&app));
+    drag(400, 484, 400);
+    drag(400, 484, 632);
+    drag(790, 600, 790);
+    drag(1264, 968, 1264);
+    drag(1400, 968, 1393);
+    struct WbDeck *large = active_display.wb;
+    memset(large->image.Planes[0], 0x55, 20480);
+    memset(large->image.Planes[1], 0x33, 20480);
+    int before = draws;
+    check_tiles = 1;
+    present(4, 11, 632, 4);
+    check_tiles = 0;
+    assert(draws >= before + 3 && next_pixel == 1393);
+    drag(316, 242, 316);
+    drag(316, 605, 790);
+    assert(switch_display(&app, 1) && switch_display(&app, 1));
+    assert(active_display.wb->map.w == 790 && active_display.wb->map.h == 605);
+    close_display(&active_display);
+    check_empty();
+    g_config.wb_width = 0;
+    start(36, 640, 256, 2, 44);
+    assert(start_display(&app));
+    drag(316, 242, 316);
+    drag(316, 242, 632);
+    close_display(&active_display);
+    check_empty();
+    puts("Aspect, click mapping, large views, resize acknowledgement and restore OK");
     return 0;
 }
