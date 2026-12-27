@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "AkaiPlay v0.24-dev"
-#define MAJA_INFO_VERSION "v0.24-dev"
-#define MAJA_VERSION "AkaiPlay v0.24-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "AkaiPlay v0.25-dev"
+#define MAJA_INFO_VERSION "v0.25-dev"
+#define MAJA_VERSION "AkaiPlay v0.25-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
@@ -1830,7 +1830,7 @@ static void do_save(struct AppState *app)
     if (file_size(path) >= 0)
         set_status(app, "Already in archive");
     else if (copy_file(MAJA_TEMP_FILE, path))
-        set_status(app, "Saved current MOD");
+        show_notice(app, "Saved current MOD", 5);
     else
         set_status(app, "Save failed");
     redraw(app);

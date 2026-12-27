@@ -256,5 +256,18 @@ int main(void) {
     now += 4;
     expire_notice(&a);
     assert(!strcmp(a.status, "New message"));
+    show_notice(&a, "Saved current MOD", 5);
+    now += 5;
+    micros--;
+    expire_notice(&a);
+    assert(!strcmp(a.status, "Saved current MOD"));
+    micros++;
+    expire_notice(&a);
+    assert(!strcmp(a.status, a.title));
+    show_notice(&a, "Saved current MOD", 5);
+    pause_deck(&a);
+    now += 6;
+    expire_notice(&a);
+    assert(!strcmp(a.status, "Paused"));
     puts("Deck host checks passed");
 }

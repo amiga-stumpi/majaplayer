@@ -1,4 +1,4 @@
-# AkaiPlay 0.24-dev
+# AkaiPlay 0.25-dev
 
 Development branch based on MajaRadio 0.15 (3b80531). One MC68000 executable
 for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
@@ -53,7 +53,8 @@ or bsdsocket.library is required for local playback.
   and press Play. All and Random can be combined for a shuffled queue.
   Deleting a file requires confirmation.
 - During playback, Autoplay on/off appears for three seconds before the title returns.
-  A newer status message cancels the timeout.
+  After a successful save, "Saved current MOD" appears for five seconds.
+  A newer status message cancels either timeout.
 - Autoplay advances locally, wrapping at the end. Loop repeats the current
   module. Without either option a queue plays through once.
 - Click the volume dial around its circumference to select one of 17 levels.

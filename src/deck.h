@@ -75,12 +75,12 @@ static int draw_time(struct RastPort *rp, int force) {
     display_text(rp, 444, 246, 3, clock, 19);
     return 1;
 }
-static int title_pending;
+static ULONG notice_duration;
 static ULONG notice_sec, notice_usec;
 
 static void set_status(struct AppState *app, const char *status)
 {
-    title_pending = 0;
+    notice_duration = 0;
     str_copy(app->status, STATUS_SIZE, status);
 }
 
@@ -244,36 +244,38 @@ static void redraw(struct AppState *app) {
     draw_status(app);
     present(4,11,632,242);
 }
+static void show_notice(struct AppState *app, const char *text, ULONG seconds)
+{
+    set_status(app, text);
+    CurrentTime(&notice_sec, &notice_usec);
+    notice_duration = seconds;
+}
+
 static void toggle_autoplay(struct AppState *app)
 {
     app->autoplay = !app->autoplay;
-    if (app->autoplay) {
+    if (app->autoplay)
         app->loop = 0;
-        set_status(app, "Autoplay on");
-    } else {
-        set_status(app, "Autoplay off");
-    }
-    if (g_player_active && !paused) {
-        CurrentTime(&notice_sec, &notice_usec);
-        title_pending = 1;
-    }
+    const char *text = app->autoplay ? "Autoplay on" : "Autoplay off";
+    if (g_player_active && !paused)
+        show_notice(app, text, 3);
+    else
+        set_status(app, text);
     redraw(app);
 }
 
 static void expire_notice(struct AppState *app)
 {
     ULONG sec, usec;
-    if (!title_pending)
+    if (!notice_duration)
         return;
     CurrentTime(&sec, &usec);
     sec -= notice_sec;
-    if (sec < 3 || (sec == 3 && usec < notice_usec))
+    if (sec < notice_duration || (sec == notice_duration && usec < notice_usec))
         return;
-    title_pending = 0;
-    if (g_player_active && !paused) {
-        set_status(app, app->title);
-        draw_status(app);
-    }
+    /* Any intervening status (including Stop or Pause) cancels the notice. */
+    set_status(app, app->title);
+    draw_status(app);
 }
 
 static void pause_deck(struct AppState *app) {
