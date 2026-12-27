@@ -47,10 +47,11 @@ _maja_order:
         move.b mt_SongPos(a0),d0
         rts
 
+        section .reeldata,data
+_reels: incbin "src/reels.raw"
         section .datachip,data_c
         xdef _panel,_reels
 _panel: incbin "src/panel.raw"
-_reels: incbin "src/reels.raw"
         xdef _details
 _details: incbin "src/detail.raw"
         xdef _tape_masks,_composite

@@ -4,7 +4,7 @@ extern ULONG maja_order(void);
 extern void maja_volume(LONG value);
 extern volatile UBYTE mt_Enable;
 
-static struct BitMap face, frame, tape, result, logo, light, shine, both;
+static struct BitMap face, result, logo, light, shine, both;
 static int radio_mode, paused, volume = 52;
 static int phase[2] = {0, 0}, old_fill[2] = {-1, -1}, meter[2];
 static ULONG started, pause_time;
@@ -25,13 +25,11 @@ static void deck_init(void) {
     InitBitMap(&face, 2, 640, 256);
     face.Planes[0] = panel;
     face.Planes[1] = panel + 20480;
-    InitBitMap(&frame, 1, 224, 112);
-    InitBitMap(&tape, 1, 224, 112);
     InitBitMap(&result, 1, 224, 112);
     result.Planes[0] = composite;
     InitBitMap(&logo, 1, 64, 32);
     InitBitMap(&light, 1, 224, 112);
-    light.Planes[0] = details + 36 * 258;
+    light.Planes[0] = details + 120 * 258;
     InitBitMap(&shine, 1, 224, 112);
     shine.Planes[0] = composite + 3136;
     InitBitMap(&both, 2, 224, 112);
@@ -59,10 +57,15 @@ static void digits(char *p, ULONG n, int count) {
         n /= 10;
     }
 }
-static void draw_time(struct RastPort *rp) {
+static ULONG last_sec, last_pos;
+static int draw_time(struct RastPort *rp, int force) {
     char counter[] = "0000", clock[] = "00:00   POS 000/000";
     ULONG sec = g_player_active ? ((paused ? pause_time : seconds_now()) - started) : 0;
     ULONG pos = g_player_active ? maja_order() + 1 : 0;
+    if (!force && sec == last_sec && pos == last_pos)
+        return 0;
+    last_sec = sec;
+    last_pos = pos;
     digits(counter, sec, 4);
     digits(clock, sec / 60, 2);
     digits(clock + 3, sec % 60, 2);
@@ -70,6 +73,7 @@ static void draw_time(struct RastPort *rp) {
     digits(clock + 16, g_player_active ? g_mod_header[950] : 0, 3);
     display_text(rp, 304, 129, 2, counter, 4);
     display_text(rp, 444, 246, 3, clock, 19);
+    return 1;
 }
 static int title_pending;
 static ULONG notice_sec, notice_usec;
@@ -85,7 +89,7 @@ static void draw_status(struct AppState *app) {
     paint(rp, 1, 32, 237, 407, 13);
     display_text(rp, 38, 246, 3, radio_mode ? "RADIO |" : "LOCAL |", 7);
     display_text(rp, 103, 246, 3, app->status, 41);
-    draw_time(rp);
+    draw_time(rp, 1);
     present(30,236,580,15);
     present(291,121,59,12);
 }
@@ -111,19 +115,26 @@ static void pack_mask(UBYTE *mask, int fill) {
     }
 }
 /* With outer guides both reels turn clockwise. Side 1 feeds side 0. */
-static void spin(struct RastPort *rp, int side, int fill, int moving) {
-    int index;
-    if (moving)
-        phase[side] = (phase[side] + (8 + (15 - fill) / 2)) % 360;
-    index = phase[side] / 10;
-    tape.Planes[0] = tape_masks + side * 3136;
+static void spin(struct RastPort *rp, int side, int fill, int elapsed_ms) {
+    /* Tenths of a degree. 75..150 degrees/s gives exactly one or two
+       3-degree frames per 40 ms tick at the two ends of the tape. */
+    phase[side] += (30 - fill) * (elapsed_ms / 20);
+    if (phase[side] >= 3600)
+        phase[side] -= 3600;
+    int index = phase[side] / 30;
+    UBYTE *mask = tape_masks + side * 3136;
     if (old_fill[side] != fill) {
-        pack_mask(tape.Planes[0], fill);
+        pack_mask(mask, fill);
         old_fill[side] = fill;
     }
-    frame.Planes[0] = reels + (index % 12) * 3136;
-    BltBitMap(&frame, 0, 0, &result, 0, 0, 224, 112, 0xc0, 1, 0);
-    BltBitMap(&tape, 0, 0, &result, 0, 0, 224, 112, 0x80, 1, 0);
+    /* Frames can live in Fast RAM. Combine the copy and mask in one
+       CPU pass, waiting for the previous reel's final blit first. */
+    const ULONG *src = (const ULONG *)(reels + (index % 40) * 3136);
+    const ULONG *pack = (const ULONG *)mask;
+    ULONG *dst = (ULONG *)composite;
+    WaitBlit();
+    for (int i = 0; i < 3136 / 4; ++i)
+        dst[i] = src[i] & pack[i];
     /* Each logo has a two-byte position followed by a word-aligned mask. */
     UBYTE *stamp = details + 258 * index;
     logo.Planes[0] = stamp + 2;
@@ -142,11 +153,12 @@ static void spin(struct RastPort *rp, int side, int fill, int moving) {
                           224 - 2 * x, h, 0xc0);
     }
 }
-static void update_deck(struct AppState *app, int moving, int reels_due) {
+static void update_deck(struct AppState *app, int elapsed_ms) {
+    int moving = elapsed_ms != 0;
     struct RastPort *rp = deck_port(app);
     ULONG levels = 0;
     int side, fill = 0;
-    if (g_player_active && reels_due) {
+    if (g_player_active) {
         int length = g_mod_header[950];
         if (length > 1)
             fill = maja_order() * 15 / (length - 1);
@@ -161,9 +173,9 @@ static void update_deck(struct AppState *app, int moving, int reels_due) {
         int dx;
         if (target > 86)
             target = 86;
-        if (reels_due)
-            spin(rp, side, side ? 15 - fill : fill, moving);
-        if (moving && reels_due)present(68+280*side,23,224,112);
+        spin(rp, side, side ? 15 - fill : fill, elapsed_ms);
+        if (moving)
+            present(68 + 280 * side, 23, 224, 112);
         if (moving && target == meter[side])
             continue;
         if (!moving || target > meter[side])
@@ -179,25 +191,17 @@ static void update_deck(struct AppState *app, int moving, int reels_due) {
         Draw(rp, x + dx + 1, 189 + dx * dx / 448);
         if(moving)present(x-46,188,93,27);
     }
-    if (reels_due) {
-        draw_time(rp);
-        if(moving) {
-            present(291,121,59,12);
-            present(444,237,154,13);
-        }
+    if (moving && draw_time(rp, 0)) {
+        present(291,121,59,12);
+        present(444,237,154,13);
     }
 }
+/* Intuition ticks in dialogs and when timer.device is unavailable. */
 static void animate(struct AppState *app, int moving) {
-    update_deck(app, moving, 1);
+    update_deck(app, moving ? 100 : 0);
 }
-/* 25 Hz PAL timer. Keep the more expensive reel blits at 10 Hz. */
 static void deck_tick(struct AppState *app) {
-    static int elapsed_ms;
-    elapsed_ms += 40;
-    int due = elapsed_ms >= 100;
-    if (due)
-        elapsed_ms -= 100;
-    update_deck(app, 1, due);
+    update_deck(app, 40);
 }
 static const WORD knob[][2] = {{-17, 9},   {-21, 6},  {-24, 2}, {-24, -1}, {-22, -5}, {-19, -8},
                                {-13, -10}, {-7, -12}, {0, -12}, {7, -12},  {13, -10}, {19, -8},

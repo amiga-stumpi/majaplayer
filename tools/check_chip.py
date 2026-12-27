@@ -7,7 +7,7 @@ data = bytearray(exe.read_bytes())
 header, names, count, first, last = unpack_from('>5I', data)
 if (header, names, first, last) != (1011, 0, 0, count - 1):
     raise SystemExit('Expected Amiga HUNK_HEADER, no resident libraries')
-assets = Path('src/panel.raw').read_bytes() + Path('src/reels.raw').read_bytes()
+assets = Path('src/panel.raw').read_bytes()
 assets += Path("src/detail.raw").read_bytes()
 length = len(assets) + 12544
 offset = data.find(assets)

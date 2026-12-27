@@ -27,7 +27,7 @@ struct AppState {
     char title[96], status[96];
     int have_mod;
 };
-UBYTE panel[40960], details[12424], reels[37632], tape_masks[6272], composite[6272],
+UBYTE panel[40960], details[34096], reels[125440], tape_masks[6272], composite[6272],
     g_mod_header[1084];
 volatile UBYTE mt_Enable;
 static int g_player_active = 1, now = 84, order = 11, gain;
@@ -148,7 +148,7 @@ int main(void) {
     g_mod_header[950] = 32;
     deck_start();
     started = 0;
-    phase[1] = 30;
+    phase[1] = 300;
     redraw(&a);
     UBYTE rgb[][3] = {{187, 187, 187}, {17, 17, 17}, {255, 255, 255}, {255, 187, 51}};
     FILE *out = fopen("build/deck.ppm", "wb");
@@ -160,8 +160,8 @@ int main(void) {
     fclose(out);
     /* The right-hand guide runs outside the flange towards x=548.
        Both lower corners must equal the original panel at every angle. */
-    for (int i=0; i<36; i++) {
-        phase[1] = i*10;
+    for (int i=0; i<120; i++) {
+        phase[1] = i*30;
         redraw(&a);
         for (int y=120; y<135; y++) {
             for (int x=348; x<572; x++) {
@@ -177,12 +177,12 @@ int main(void) {
     int start = phase[0];
     levels_test = 69UL << 16;
     deck_tick(&a);
-    assert(meter[0] == 69 && phase[0] == start);
+    assert(meter[0] == 69 && phase[0] == start + 50);
     levels_test = 69;
     deck_tick(&a);
-    assert(meter[0] == 34 && meter[1] == 69 && phase[0] == start);
+    assert(meter[0] == 34 && meter[1] == 69 && phase[0] == start + 100);
     for(int i=2;i<25;i++) deck_tick(&a);
-    assert(phase[0] == (start + 10 * (8 + 10 / 2)) % 360);
+    assert(phase[0] == (start + 25 * 50) % 3600);
     assert(meter[0] == 0);
     int before = phase[0];
     pause_deck(&a);
@@ -197,15 +197,23 @@ int main(void) {
     for (order = 0; order < 32; order++) {
         int left = phase[0], right = phase[1];
         animate(&a, 1);
-        int dl = (phase[0] + 360 - left) % 360;
-        int dr = (phase[1] + 360 - right) % 360;
-        assert(dl >= 8 && dl <= 15 && dr >= 8 && dr <= 15);
+        int dl = (phase[0] + 3600 - left) % 3600;
+        int dr = (phase[1] + 3600 - right) % 3600;
+        assert(dl >= 75 && dl <= 150 && dr >= 75 && dr <= 150);
         assert(old_fill[0] == order * 15 / 31);
         assert(old_fill[1] == 15 - old_fill[0]);
         if (order == 0) assert(dl > dr);
         if (order == 31) assert(dl < dr);
     }
     assert(old_fill[0] == 15 && old_fill[1] == 0);
+    /* Full supply reel: no repeated frame, including the wrap at 360 degrees. */
+    order = 0;
+    phase[0] = phase[1] = 0;
+    for (int i = 1; i <= 120; ++i) {
+        deck_tick(&a);
+        assert(phase[1] == (i * 30) % 3600);
+        assert(phase[0] == (i * 60) % 3600);
+    }
     g_player_active = 0;
     redraw(&a);
     assert(!meter[0] && !meter[1]);

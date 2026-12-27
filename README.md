@@ -1,4 +1,4 @@
-# MajaPlayer 0.22-dev
+# MajaPlayer 0.23-dev
 
 Development branch based on MajaRadio 0.15 (3b80531). One MC68000 executable
 for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
@@ -32,7 +32,10 @@ for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
   full panel, while animation updates only the moving areas.
 
 The main timer samples the meters every 40 ms with immediate
-attack and half-distance decay. The reels still advance ten times per second.
+attack and half-distance decay. The reels now use the same 40 ms tick, targeting
+25 updates per second. The full reel moves one 3-degree frame per tick,
+the empty reel two. Dialogs and timer fallback use Intuition ticks.
+Actual throughput depends on CPU speed and Workbench scaling.
 Both turn clockwise. Tape descends on the outside of the right supply reel
 and rises on the left take-up reel. The fuller reel turns more slowly. The shared animation leaves the guides intact.
 
@@ -98,7 +101,9 @@ Output is build/MajaPlayer and build/MajaPlayer.info. For fetch diagnostics
 use make clean followed by make debug and inspect RAM:MajaRadio_debug.log.
 The compile step uses nix20 declarations for runtime-gated library routines.
 The final link uses the nix13 startup and runtime.
-The build verifies the CHIP allocation of the 103560-byte graphics hunk.
+The build verifies the CHIP allocation of the 87600-byte graphics hunk.
+The 125440-byte reel array uses ordinary memory and can reside in Fast RAM.
+Compared with 0.22, allow 109480 extra bytes of total artwork memory.
 The two screen planes need another 40960 bytes plus OS overhead.
 The original MiniMod/ptplayer replay uses a CIA timer. Sample data needs
 additional Chip RAM. Pattern data prefers Fast RAM.

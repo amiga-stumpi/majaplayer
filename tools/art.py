@@ -99,12 +99,12 @@ box(29,235,610,251,W);box(30,236,609,250,K)
 (root/'src/panel.raw').write_bytes(planar(im,2))
 base=im.crop((68,23,292,135))
 frames=[]
-for frame in range(12):
+for frame in range(40):
     im=base.copy()
     d=ImageDraw.Draw(im)
     def pt(r,a):return (112+round(r*cos(a)),56+round(r*sin(a)/2))
     for j in range(3):
-        a=radians(90+120*j+frame*10)
+        a=radians(90+120*j+frame*3)
         points=[pt(r,a+radians(q)) for r,q in [(53,36),(60,40),(92,31),(97,28)]]
         points+=[pt(98,a+radians(q)) for q in range(26,-27,-2)]
         points+=[pt(r,a+radians(q)) for r,q in [(97,-28),(92,-31),(60,-40),(53,-36)]]
@@ -114,7 +114,7 @@ for frame in range(12):
             line([pt(r,a+radians(q)) for q in range(-27,28,2)],S)
     for r,c in [(48,K),(46,S),(35,K),(31,S),(28,K)]:disc(112,56,r,c)
     for j in range(3):
-        a=radians(90+120*j+frame*10)
+        a=radians(90+120*j+frame*3)
         x,y=pt(41,a)
         disc(x,y,4,K);disc(x,y,2,S)
         line([pt(0,a),pt(25,a)],S,4)
@@ -122,8 +122,8 @@ for frame in range(12):
     frames.append(planar(im,1))
 (root/'src/reels.raw').write_bytes(b''.join(frames))
 logos=[]
-for j in range(36):
-    angle=j*10
+for j in range(120):
+    angle=j*3
     a=radians(angle-90)
     tile=Image.new('1',(64,20))
     ImageDraw.Draw(tile).text((32,10),'AKAI',font=ImageFont.truetype('DejaVuSerif-Bold.ttf',19),fill=1,anchor='mm')
