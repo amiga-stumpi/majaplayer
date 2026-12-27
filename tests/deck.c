@@ -32,9 +32,10 @@ UBYTE panel[40960], details[12424], reels[37632], tape_masks[6272], composite[62
 volatile UBYTE mt_Enable;
 static int g_player_active = 1, now = 84, order = 11, gain;
 static UBYTE screen[256][640];
+static ULONG micros;
 void CurrentTime(ULONG *s, ULONG *u) {
     *s = now;
-    *u = 0;
+    *u = micros;
 }
 void maja_volume(int n) { gain = n; }
 static ULONG levels_test = (58UL << 16) | 39;
@@ -91,7 +92,8 @@ void Draw(struct RastPort *r, int x, int y) {
 }
 typedef char *STRPTR;
 void Text(struct RastPort *r, char *s, int n) { assert(r->x + n * 8 <= 640 && r->y < 256); }
-void set_status(struct AppState *a, const char *s) { strcpy(a->status, s); }
+#define STATUS_SIZE 96
+#define str_copy(dst,size,src) strcpy(dst,src)
 #define deck_port(app) ((app)->win->RPort)
 #define present(x,y,w,h) ((void)0)
 #include "../src/deck.h"
@@ -122,7 +124,6 @@ static void do_stop(struct AppState *a) {
     stop_player();
     archive_queue_clear();
 }
-static void toggle_autoplay(struct AppState *a) { a->autoplay = !a->autoplay; }
 static void toggle_loop(struct AppState *a) { a->loop = !a->loop; }
 static int restart_player_from_beginning(void) { return 1; }
 static void do_archive(struct AppState *a) {}
@@ -225,5 +226,27 @@ int main(void) {
     deck_click(&a, 29, 226);
     deck_click(&a, 365, 193);
     assert(!radio_mode && g_player_active && radio_requests == 1);
+    micros = 700000;
+    deck_click(&a, 160, 226);
+    assert(a.autoplay && !strcmp(a.status, "Autoplay on"));
+    now += 3;
+    micros--;
+    expire_notice(&a);
+    assert(!strcmp(a.status, "Autoplay on"));
+    micros++;
+    expire_notice(&a);
+    assert(!strcmp(a.status, a.title));
+    deck_click(&a, 160, 226);
+    now += 2;
+    deck_click(&a, 160, 226);
+    now++;
+    expire_notice(&a);
+    assert(!strcmp(a.status, "Autoplay on"));
+    deck_click(&a, 160, 226);
+    assert(!strcmp(a.status, "Autoplay off"));
+    set_status(&a, "New message");
+    now += 4;
+    expire_notice(&a);
+    assert(!strcmp(a.status, "New message"));
     puts("Deck host checks passed");
 }

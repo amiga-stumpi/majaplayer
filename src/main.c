@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaPlayer v0.21-dev"
-#define MAJA_INFO_VERSION "v0.21-dev"
-#define MAJA_VERSION "MajaPlayer v0.21-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaPlayer v0.22-dev"
+#define MAJA_INFO_VERSION "v0.22-dev"
+#define MAJA_VERSION "MajaPlayer v0.22-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
@@ -442,11 +442,6 @@ static void set_last_error(const char *status)
 {
     str_copy(g_last_error, STATUS_SIZE, status);
     debug_write(status);
-}
-
-static void set_status(struct AppState *app, const char *status)
-{
-    str_copy(app->status, STATUS_SIZE, status);
 }
 
 #include "vu.h"
@@ -1735,18 +1730,6 @@ static void check_playback_end(struct AppState *app)
     redraw(app);
 }
 
-static void toggle_autoplay(struct AppState *app)
-{
-    app->autoplay = !app->autoplay;
-    if (app->autoplay) {
-        app->loop = 0;
-        set_status(app, "Autoplay on");
-    } else {
-        set_status(app, "Autoplay off");
-    }
-    redraw(app);
-}
-
 static void toggle_loop(struct AppState *app)
 {
     app->loop = !app->loop;
@@ -2279,6 +2262,7 @@ static void do_info(struct AppState *app)
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
+                expire_notice(deck_app);
                 if (g_player_active && !paused)
                     animate(deck_app, 1);
             } else if (cls == IDCMP_CLOSEWINDOW) {
@@ -2437,6 +2421,7 @@ static void do_modinfo(struct AppState *app)
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
+                expire_notice(deck_app);
                 if (g_player_active && !paused)
                     animate(deck_app, 1);
             } else if (cls == IDCMP_CLOSEWINDOW) {
@@ -2542,6 +2527,7 @@ static int confirm_archive_delete(const char *filename)
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
+                expire_notice(deck_app);
                 if (g_player_active && !paused)
                     animate(deck_app, 1);
             } else if (cls == IDCMP_CLOSEWINDOW) {
@@ -2630,6 +2616,7 @@ static void do_archive(struct AppState *app)
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
+                expire_notice(deck_app);
                 if (g_player_active && !paused)
                     animate(deck_app, 1);
             } else if (cls == IDCMP_CLOSEWINDOW) {
@@ -2806,6 +2793,7 @@ int main(void)
                 timer.pending = 0;
                 timer_queue(&timer);
                 check_playback_end(&app);
+                expire_notice(&app);
                 if (g_player_active && !paused)
                     deck_tick(&app);
             }
@@ -2819,6 +2807,7 @@ int main(void)
             UWORD code = msg->Code;
             ReplyMsg((struct Message *)msg);
             if (cls == IDCMP_INTUITICKS) {
+                expire_notice(deck_app);
                 if (!timer_ok)
                     check_playback_end(&app);
                 if (g_player_active && !paused)

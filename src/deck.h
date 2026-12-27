@@ -71,6 +71,15 @@ static void draw_time(struct RastPort *rp) {
     display_text(rp, 304, 129, 2, counter, 4);
     display_text(rp, 444, 246, 3, clock, 19);
 }
+static int title_pending;
+static ULONG notice_sec, notice_usec;
+
+static void set_status(struct AppState *app, const char *status)
+{
+    title_pending = 0;
+    str_copy(app->status, STATUS_SIZE, status);
+}
+
 static void draw_status(struct AppState *app) {
     struct RastPort *rp = deck_port(app);
     paint(rp, 1, 32, 237, 407, 13);
@@ -231,6 +240,38 @@ static void redraw(struct AppState *app) {
     draw_status(app);
     present(4,11,632,242);
 }
+static void toggle_autoplay(struct AppState *app)
+{
+    app->autoplay = !app->autoplay;
+    if (app->autoplay) {
+        app->loop = 0;
+        set_status(app, "Autoplay on");
+    } else {
+        set_status(app, "Autoplay off");
+    }
+    if (g_player_active && !paused) {
+        CurrentTime(&notice_sec, &notice_usec);
+        title_pending = 1;
+    }
+    redraw(app);
+}
+
+static void expire_notice(struct AppState *app)
+{
+    ULONG sec, usec;
+    if (!title_pending)
+        return;
+    CurrentTime(&sec, &usec);
+    sec -= notice_sec;
+    if (sec < 3 || (sec == 3 && usec < notice_usec))
+        return;
+    title_pending = 0;
+    if (g_player_active && !paused) {
+        set_status(app, app->title);
+        draw_status(app);
+    }
+}
+
 static void pause_deck(struct AppState *app) {
     if (!g_player_active)
         return;
