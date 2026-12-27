@@ -179,7 +179,7 @@ int main(void) {
     deck_tick(&a);
     assert(meter[0] == 34 && meter[1] == 69 && phase[0] == start);
     for(int i=2;i<25;i++) deck_tick(&a);
-    assert(phase[0] == (start+360-10*(8+5/2))%360);
+    assert(phase[0] == (start + 10 * (8 + 10 / 2)) % 360);
     assert(meter[0] == 0);
     int before = phase[0];
     pause_deck(&a);
@@ -192,10 +192,17 @@ int main(void) {
     set_volume(&rp, 605, 210);
     assert(gain == 64);
     for (order = 0; order < 32; order++) {
+        int left = phase[0], right = phase[1];
         animate(&a, 1);
-        assert(old_fill[0] + old_fill[1] == 15);
+        int dl = (phase[0] + 360 - left) % 360;
+        int dr = (phase[1] + 360 - right) % 360;
+        assert(dl >= 8 && dl <= 15 && dr >= 8 && dr <= 15);
+        assert(old_fill[0] == order * 15 / 31);
+        assert(old_fill[1] == 15 - old_fill[0]);
+        if (order == 0) assert(dl > dr);
+        if (order == 31) assert(dl < dr);
     }
-    assert(old_fill[1] == 15);
+    assert(old_fill[0] == 15 && old_fill[1] == 0);
     g_player_active = 0;
     redraw(&a);
     assert(!meter[0] && !meter[1]);

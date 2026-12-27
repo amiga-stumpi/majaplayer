@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "MajaPlayer v0.17-dev"
-#define MAJA_INFO_VERSION "v0.17-dev"
-#define MAJA_VERSION "MajaPlayer v0.17-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "MajaPlayer v0.18-dev"
+#define MAJA_INFO_VERSION "v0.18-dev"
+#define MAJA_VERSION "MajaPlayer v0.18-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"

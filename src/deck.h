@@ -99,10 +99,11 @@ static void pack_mask(UBYTE *mask, int fill) {
         }
     }
 }
+/* With outer guides both reels turn clockwise. Side 1 feeds side 0. */
 static void spin(struct RastPort *rp, int side, int fill, int moving) {
     int index;
     if (moving)
-        phase[side] = (phase[side] + 360 - (8 + (15 - fill) / 2)) % 360;
+        phase[side] = (phase[side] + (8 + (15 - fill) / 2)) % 360;
     index = phase[side] / 10;
     tape.Planes[0] = tape_masks + side * 3136;
     if (old_fill[side] != fill) {
@@ -150,7 +151,7 @@ static void update_deck(struct AppState *app, int moving, int reels_due) {
         if (target > 86)
             target = 86;
         if (reels_due)
-            spin(rp, side, side ? fill : 15 - fill, moving);
+            spin(rp, side, side ? 15 - fill : fill, moving);
         if (moving && target == meter[side])
             continue;
         if (!moving || target > meter[side])

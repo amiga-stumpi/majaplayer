@@ -1,13 +1,13 @@
-# MajaPlayer 0.17-dev
+# MajaPlayer 0.18-dev
 
 Development branch based on MajaRadio 0.15 (3b80531). PAL Amiga, MC68000,
 Kickstart/Workbench 1.3 target. The GX-635DB inspired interface uses a fixed
 640 x 256 four-colour custom screen. Hardware verification is pending.
 
-In 0.17-dev the main timer samples the meters every 40 ms with immediate
+In 0.18-dev the main timer samples the meters every 40 ms with immediate
 attack and half-distance decay. The reels still advance ten times per second.
-Both turn counterclockwise, with tape descending on the left and rising on
-the outside of the right reel. The shared animation leaves the guides intact.
+Both turn clockwise. Tape descends on the outside of the right supply reel
+and rises on the left take-up reel. The fuller reel turns more slowly. The shared animation leaves the guides intact.
 
 ## Starting locally
 
