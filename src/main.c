@@ -16,9 +16,9 @@
 
 #include "amitcp13/bsdsocket.h"
 
-#define MAJA_WINDOW_TITLE "AkaiPlay v0.25-dev"
-#define MAJA_INFO_VERSION "v0.25-dev"
-#define MAJA_VERSION "AkaiPlay v0.25-dev by Marcel Jaehne (c)2026"
+#define MAJA_WINDOW_TITLE "AkaiPlay v0.26-dev"
+#define MAJA_INFO_VERSION "v0.26-dev"
+#define MAJA_VERSION "AkaiPlay v0.26-dev by Marcel Jaehne (c)2026"
 #define MAJA_API_URL "http://mods.c64.social/api/random.php"
 #define MAJA_STATIC_RANDOM_URL "http://mods.c64.social/api/random.txt"
 #define MAJA_LIST_URL "http://mods.c64.social/api/list.txt"
@@ -152,10 +152,11 @@ struct TimerState {
 };
 
 
-extern LONG maja_pt_install(void);
-extern void maja_pt_start(APTR module, APTR samples);
-extern void maja_pt_stop(void);
-extern volatile UBYTE mt_SongEnd;
+extern LONG maja_pf_install(void);
+extern void maja_pf_start(APTR module, APTR samples);
+extern void maja_pf_stop(void);
+extern ULONG maja_position(void);
+static UBYTE last_pass;
 static LONG g_one;
 static int g_so_error;
 static int g_so_error_len;
@@ -1298,7 +1299,7 @@ static void free_loaded_mod(void)
 static void stop_player(void)
 {
     if (g_player_active) {
-        maja_pt_stop();
+        maja_pf_stop();
         g_player_active = 0;
     }
     paused = 0;
@@ -1427,10 +1428,11 @@ static int launch_player(void)
 {
     if (!g_mod_mem)
         return 0;
-    if (!maja_pt_install())
+    if (!maja_pf_install())
         return 0;
+    last_pass = 0;
     vu_reset(g_sample_mem, g_sample_size);
-    maja_pt_start(g_mod_mem, g_sample_mem);
+    maja_pf_start(g_mod_mem, g_sample_mem);
     g_player_active = 1;
     deck_start();
     return 1;
@@ -1438,18 +1440,11 @@ static int launch_player(void)
 
 static int restart_player_from_beginning(void)
 {
-    if (!g_mod_mem)
+    if (!g_mod_mem || !g_player_active)
         return 0;
-    maja_pt_stop();
+    maja_pf_stop();
     g_player_active = 0;
-    if (!maja_pt_install())
-        return 0;
-    mt_SongEnd = 0;
-    vu_reset(g_sample_mem, g_sample_size);
-    maja_pt_start(g_mod_mem, g_sample_mem);
-    g_player_active = 1;
-    deck_start();
-    return 1;
+    return launch_player();
 }
 
 static void draw_button(struct Window *win, const struct ButtonRect *b)
@@ -1575,7 +1570,6 @@ static void do_play(struct AppState *app)
         return;
     }
     app->have_mod = 1;
-    mt_SongEnd = 0;
     set_status(app, app->title);
     redraw(app);
 }
@@ -1706,18 +1700,20 @@ static void do_autoplay_next(struct AppState *app)
         return;
     }
     app->have_mod = 1;
-    mt_SongEnd = 0;
     set_status(app, app->title);
     redraw(app);
 }
 
 static void check_playback_end(struct AppState *app)
 {
-    if (!g_player_active || paused || mt_SongEnd == 0)
+    if (!g_player_active || paused)
+        return;
+    UBYTE pass = (UBYTE)(maja_position() >> 16);
+    if (pass == last_pass)
         return;
     if (app->loop) {
         started = seconds_now();
-        mt_SongEnd = 0;
+        last_pass = pass;
         return;
     }
     if (!radio_mode && (archive_queue_pending() || app->autoplay)) {
@@ -1738,7 +1734,6 @@ static void toggle_loop(struct AppState *app)
     app->loop = !app->loop;
     if (app->loop) {
         app->autoplay = 0;
-        mt_SongEnd = 0;
         set_status(app, "Loop on");
     } else {
         set_status(app, "Loop off");
@@ -2153,7 +2148,6 @@ static int play_archive_file(struct AppState *app, const char *filename)
         redraw(app);
         return 0;
     }
-    mt_SongEnd = 0;
     app->have_mod = 0;
     title_from_filename(app->title, TITLE_SIZE, filename);
     str_copy(current_file, sizeof(current_file), filename);

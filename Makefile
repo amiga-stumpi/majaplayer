@@ -7,7 +7,7 @@ INCLUDES = -I/opt/amitcp13/include -I/opt/amiga-netinclude/include
 BUILD_DIR = build
 TARGET = $(BUILD_DIR)/AkaiPlay
 SOURCES = src/main.c
-ASM_OBJECTS = $(BUILD_DIR)/ptplayer_wrapper.o
+ASM_OBJECTS = $(BUILD_DIR)/pfplayer.o
 
 .PHONY: all clean debug
 
@@ -26,11 +26,11 @@ $(TARGET): $(SOURCES) tools/icon.py tools/check_chip.py src/deck.h src/workbench
 	python3 tools/check_chip.py $@
 	python3 tools/icon.py
 
-$(BUILD_DIR)/ptplayer_wrapper.o: src/ptplayer_wrapper.asm src/panel.raw src/reels.raw src/detail.raw thirdparty/minimod/ptplayer.asm thirdparty/minimod/ptplayer-oscompat.asm | $(BUILD_DIR)
-	$(AS) -Fhunk -kick1hunks -quiet -Ithirdparty/minimod -o $@ $<
+$(BUILD_DIR)/pf.bin: tools/pf.py thirdparty/pfplayer/paulaframe_os.o | $(BUILD_DIR)
+	python3 tools/pf.py
 
-clean:
-	rm -rf $(BUILD_DIR)
+$(BUILD_DIR)/pfplayer.o: src/pfplayer.asm $(BUILD_DIR)/pf.bin src/panel.raw src/reels.raw src/detail.raw | $(BUILD_DIR)
+	$(AS) -Fhunk -m68000 -kick1hunks -quiet -o $@ $<
 
 .PHONY: test
 test: | $(BUILD_DIR)
@@ -40,11 +40,10 @@ test: | $(BUILD_DIR)
 	build/check-vu
 
 .PHONY: test68k
-test68k: | $(BUILD_DIR)
-	python3 tests/replay.py
-	$(AS) -Fhunk -kick1hunks -quiet -Ithirdparty/minimod -o build/replay.o build/test_wrapper.asm
+test68k: $(BUILD_DIR)/pf.bin src/pfplayer.asm
+	$(AS) -Fhunk -kick1hunks -quiet -m68000 -o build/replay.o tests/replay.asm
 	$(CC) -m68000 -mcrt=nix13 -O1 tests/replay.c build/replay.o -o build/check-replay
-	vamos -C 68000 -m 4096 build/check-replay
+	vamos -C 68000 -m 4096 -H ignore -l hw:error build/check-replay
 	$(CC) -m68000 -mcrt=nix13 -O1 tests/vu.c -o build/check-vu68k
 	vamos -C 68000 -m 4096 build/check-vu68k
 	$(CC) -m68000 -mcrt=nix20 -O2 -c tests/display.c -o build/display.o

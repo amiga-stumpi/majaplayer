@@ -1,4 +1,4 @@
-# AkaiPlay 0.25-dev
+# AkaiPlay 0.26-dev
 
 Development branch based on MajaRadio 0.15 (3b80531). One MC68000 executable
 for Kickstart/Workbench 1.3 and later. Hardware verification is pending.
@@ -66,10 +66,27 @@ or bsdsocket.library is required for local playback.
   same directory. It only writes AkaiPlay.conf. Both MajaPlayer.conf
   and MajaRadio.conf are left untouched.
 
+## Replay engine
+
+Local playback and radio both use [PaulaFrame (PFPlayer)](https://github.com/Foxxxxman/pfplayer/tree/98754c383ba453b3c2f6d51269d79f3fcf88fa38).
+The OS object from PaulaFrame-0.3.0.zip is included in thirdparty/pfplayer
+with its original license and reference. Upstream ships this engine as an
+object file only. The non-mixer object and license are carried over from
+0.2.4. No external player, runtime download or mixer is required.
+
+The OS version reserves the four audio voices and both CIA-B timers.
+The pass counter from pf_position drives track end and repeat handling.
+The build checks the object digest and extracts its position-independent
+code. src/pfplayer.asm redirects the Timer A server address to a wrapper
+that calls the original handler and captures meter data. Only the address
+of this callback changes in the embedded code. The channel layout and
+entry offsets are version-specific. Review both before changing the object.
+
 ## Stereo meters
 
-A small optional MAJA_VU hook in ptplayer records the previous CIA tick's
-trigger mask, sample and loop data, actual period and effective gain.
+The PFPlayer wrapper records each music tick's trigger mask, sample and
+loop data, base period and scaled gain. Rapid pitch modulation can differ
+from the period used in the meter estimate.
 The UI estimates playback positions from the timer and period, probes 16
 points per tick and sums signed PCM for channels 0+3 (left) and 1+2 (right).
 The display combines mean absolute signal and peaks. A decaying one-shot
@@ -108,7 +125,7 @@ The build verifies the CHIP allocation of the 87600-byte graphics hunk.
 The 125440-byte reel array uses ordinary memory and can reside in Fast RAM.
 Compared with 0.22, allow 109480 extra bytes of total artwork memory.
 The two screen planes need another 40960 bytes plus OS overhead.
-The original MiniMod/ptplayer replay uses a CIA timer. Sample data needs
+Sample data needs
 additional Chip RAM. Pattern data prefers Fast RAM.
 
 The committed planar assets are ready for assembly. Rebuild them with
@@ -120,10 +137,11 @@ To exercise the same tests under vamos with machine68k installed
     /opt/amiga/bin/m68k-amigaos-gcc -m68000 -mcrt=nix13 -O1 tests/deck.c -o build/check68k
     vamos -C 68000 -m 4096 build/check68k
 
-Run make test68k with vamos and machine68k to exercise the 68000 ptplayer
-interrupt path against RAM substitutes for the CIA and Paula registers.
-The test checks a decaying synthetic impulse at fixed gain and a master
-volume change. The separate PCM tests cover cancellation, stereo routing,
+Run make test68k with vamos and machine68k to exercise the PFPlayer
+68000 tick handlers. The test sets up the channel table directly and
+ignores hardware writes. It checks a decaying synthetic impulse, master
+volume, pause, restart, position changes, loops and the pass counter.
+Verify real sound, CIA acquisition and release on an Amiga. The separate PCM tests cover cancellation, stereo routing,
 loops, invalid addresses, playback rates and counter wraparound.
 
 The display tests in make test68k use the real 68000 data layouts and

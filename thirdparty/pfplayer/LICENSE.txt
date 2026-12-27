@@ -1,0 +1,25 @@
+PaulaFrame (pfplayer) 0.2.4 - free for everyone
+===============================================
+
+Everyone may use, copy, change and pass on the files in this package, for any
+purpose, free of charge. You may link the player into your own programs and
+publish or sell them. You don't have to ask, pay or credit anyone.
+
+The source code of the player itself is not part of this package.
+
+The files come as they are, without any warranty. Nobody is liable for damage
+that results from using them.
+
+
+PaulaFrame (pfplayer) 0.2.4 - frei für jedermann
+================================================
+
+Jeder darf die Dateien in diesem Paket benutzen, kopieren, verändern und
+weitergeben, zu jedem Zweck und kostenlos. Der Player darf in eigene Programme
+gelinkt werden, und diese darf man veröffentlichen oder verkaufen. Niemand muss
+fragen, bezahlen oder jemanden nennen.
+
+Der Quelltext des Players selbst gehört nicht zu diesem Paket.
+
+Die Dateien kommen so, wie sie sind, ohne jede Gewähr. Niemand haftet für
+Schäden, die aus ihrer Benutzung entstehen.

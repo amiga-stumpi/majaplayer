@@ -1,0 +1,140 @@
+PaulaFrame (pfplayer) 0.3.0 - all calls
+=======================================
+
+A6 is always $dff000. At most D0, D1, A0 and A1 are changed. C programs include
+paulaframe.h. In assembler every symbol starts with an underscore.
+
+
+Calls of the ptplayer manual
+----------------------------
+mt_install      a0 = VBR, d0.b = PAL (not 0) or NTSC (0)
+                Takes over CIA-B and Paula, sets mt_Enable to 0. Interrupt 6 of
+                a network or sound card goes on to the vector found here.
+mt_install      (_os objects) no input. d0 = 1: fine, 0: failed. The reason is
+                in pf_oserr: 1 voices, 2 ciab.resource, 4 Timer A, 8 Timer B.
+                After a failure do not call mt_remove.
+mt_remove       Gives back timers, vector, filter and voices.
+mt_init         a0 = module, a1 = samples or 0, d0.b = song position
+                Speed 6, 125 BPM, volume 64.
+mt_end          Ends music, loops and effects.
+mt_playfx       a0 = effect. d0 = pointer, or 0 if refused.
+mt_loopfx       a0 = effect. Loops on a fixed voice with the highest priority.
+mt_stopfx       d0.b = voice. Ends an effect or loop at once.
+mt_soundfx      a0 = sample, d0.w = words, d1.w = period, d2.w = volume
+                The old call for a simple effect.
+mt_musicmask    d0.b = bits. The automatic choice never takes these voices.
+mt_channelmask  d0.b = bits. Cleared bits mute the music of that voice.
+mt_mastervol    d0.w = 0 to 64. Volume of the music, not of the effects.
+mt_samplevol    d0.w = instrument, d1.b = 0 to 64. New default volume from the
+                next note on.
+mt_music        One tick. Only with the vblank and no_timers objects.
+mt_dmaon        Only with no_timers, 550 E clocks after mt_music.
+mt_setrep       Only with no_timers, 550 E clocks after mt_dmaon.
+
+mt_Enable (byte)         starts and pauses the music
+mt_E8Trigger (byte)      the last value of E8x
+mt_MusicChannels (byte)  keeps so many voices free for the music
+
+An effect has 12 bytes:
+   dc.l  sample
+   dc.w  words, period, volume
+   dc.b  voice, priority
+Voice -1 takes the least important one. Priority runs from 1 to 127 as in
+ptplayer, here also up to 255.
+
+
+Always included
+---------------
+pf_position     d0 = passes << 16 | position << 8 | row, where the song goes on
+pf_tempo        d0 = E clocks per tick << 16 | speed << 8 | tick in the row
+pf_busy         d0 = bits 0 to 3: an effect still sounds on this voice
+pf_drain        Takes no new effects, ends loops and returns the voices that
+                are still sounding. Call it once per frame before you leave a
+                scene. When it returns 0, call mt_end. It never waits.
+
+
+Request numbers (the extras, mixer and diagnose objects)
+--------------------------------------------------------
+pf_playfx, pf_loopfx
+                As mt_playfx and mt_loopfx, but d0 is a number that is never
+                given twice. 0 = refused. A voice of PF_LEFT or PF_RIGHT limits
+                the choice to one side.
+pf_state        d0 = number. Returns 0 unknown or too old, 1 accepted,
+                2 playing, 3 played completely, 4 displaced, 5 stopped.
+                The last eight requests of each voice can be asked for.
+pf_cancel       d0 = number. Stops exactly this effect and never another one.
+
+The player notices the end of a sound on the next tick. If the next effect
+takes the same voice in between, the sound is reported as displaced.
+
+
+Music ducking (the extras, mixer and diagnose objects)
+------------------------------------------------------
+pf_duck         d0.b = rest, d1.b = priority
+                The music falls to rest/64 while an effect of at least this
+                priority plays. Priority 0 or rest 64 switches it off.
+
+
+Effect mixer (the mixer objects)
+--------------------------------
+Up to four effects sound at once on one voice, the music keeps the other three.
+
+pf_mixer        a0 = ring in Chip RAM, d0.b = voice, d1.b = effects at once
+                The ring has 1024 bytes, or 2048 with 22 kHz. a0 = 0 switches
+                the mixer off. Voice 0 to 3, or -1 for the least important one
+                each time. 1 to 4 effects at once. Add $80 to d1 for 22 kHz
+                instead of 11 kHz. d0 = 1: ready, 0: not possible.
+                mt_init and mt_end keep this setting.
+pf_prepare      a0 = effect, a1 = room for the result, d0.b = 1 for a loop
+                Converts an effect for the mixer. Any memory will do for the
+                result, Fast RAM too. a1 = 0 only asks for the size. d0 = size
+                in bytes, 0: not possible.
+                Call it after pf_mixer, once per effect, while a level loads.
+                An A500 needs about 0.7 seconds for one second of sound, twice
+                as long with 22 kHz.
+
+After pf_prepare the effect describes the result, its period is 0 and the old
+sample is no longer needed. Start it with the usual calls mt_playfx, mt_loopfx,
+pf_playfx and pf_loopfx. If all places are taken, a new effect replaces the
+weakest one of the same or lower priority. Effects that are not prepared play
+on a voice of their own as before.
+
+   pf_mixer(CUSTOM, ring, -1, 4);              /* ring: 1024 bytes Chip RAM */
+   size = pf_prepare(&boom, 0, 0);             /* how much room? */
+   pf_prepare(&boom, room, 0);                 /* room: size bytes, any RAM */
+   ...
+   mt_playfx(CUSTOM, &boom);
+
+The mixer borrows its voice only while one of its effects sounds. Then the
+music gets it back. pf_busy shows the voice, pf_drain ends mixed loops and lets
+the other effects finish. mt_stopfx on this voice stops all mixed effects,
+pf_cancel only one.
+
+Volume: with four places each effect has a quarter of the loudness of a voice,
+with two places half. The volume in the effect structure is used by pf_prepare
+and can go up to 255 there. 128 is twice as loud as 64, peaks are clipped. If
+the effects are still too quiet, use fewer places or lower the music with
+mt_mastervol.
+
+A new effect is heard after 2 to 3 thousandths of a second. The mixer works
+ahead for the next tick and 8 ms more. A program that blocks all interrupts for
+longer than that can cause a short crackle, the mixer then recovers by itself.
+
+Effects can also be converted on a PC, without pf_prepare: 8 bit signed, 11084
+samples per second (NTSC 11186) or twice as many, no value beyond 127 divided
+by the number of places, a multiple of 16 bytes long. No zero word is needed.
+Period 0 in the effect structure marks them as ready.
+
+
+Diagnostics (the diagnose object)
+---------------------------------
+pf_diag         d0 = pointer to counters: lost ticks, longest delay, commands
+                without effect and the last eight places. See paulaframe.h.
+
+
+If another program holds a timer
+--------------------------------
+With paulaframe_os_bildtakt.o one free CIA-B timer is enough. mt_install
+returns 1, pf_oserr names the missing timer (4 or 8), and the video frame
+drives the song. The tempo is right on average, single ticks are up to one
+frame off. If both timers are taken, mt_install fails.
